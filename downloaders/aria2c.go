@@ -24,10 +24,10 @@ func (a *Aria2cDownloader) StartDownload(c context.Context, url string) (*models
 	}
 
 	return &models.Status{
+		TaskID:                 status.GID,
 		CompletedLengthInBytes: status.CompletedLength,
 		SizeInBytes:            status.TotalLength,
 		SpeedInBytesPerSecond:  status.DownloadSpeed,
-		ETAInSeconds:           (status.TotalLength - status.CompletedLength) / status.DownloadSpeed,
 		Name:                   status.Bittorrent.Info.Name,
 		Path:                   status.Dir,
 		TaskType:               models.Download,
@@ -75,7 +75,6 @@ func (a *Aria2cDownloader) GetStatus(c context.Context, downloadID string) (*mod
 		CompletedLengthInBytes: status.CompletedLength,
 		SizeInBytes:            status.TotalLength,
 		SpeedInBytesPerSecond:  status.DownloadSpeed,
-		ETAInSeconds:           (status.TotalLength - status.CompletedLength) / status.DownloadSpeed,
 		Name:                   status.Bittorrent.Info.Name,
 		Path:                   status.Dir,
 		TaskType:               models.Download,
