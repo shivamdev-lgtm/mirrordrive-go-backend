@@ -47,7 +47,6 @@ func CheckJWT(c context.Context, issuer string, audience []string) gin.HandlerFu
 	// Custom error handler
 	errorHandler := func(w http.ResponseWriter, r *http.Request, err error) {
 		slog.ErrorContext(c, "Encountered error while validating JWT", slog.Any("error", err))
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 	}
 
 	middleware := jwtmiddleware.New(
