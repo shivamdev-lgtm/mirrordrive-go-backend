@@ -2,11 +2,11 @@ package worker
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
 	"github.com/shivamdev-lgtm/go-mirror/services"
-	"github.com/shivamdev-lgtm/go-mirror/utils"
 )
 
 type Worker interface {
@@ -46,11 +46,14 @@ func (w *TaskWorker) Start(ctx context.Context) {
 			}
 
 			for _, task := range res {
-				if utils.IsMagnetLink(task.URL) {
-					w.aria2Downloader.StartDownload(ctx, task.URL)
+				slog.InfoContext(ctx, "Processing task", slog.String("task_id", task.ID), slog.String("url", task.URL))
+				if _, err := w.aria2Downloader.StartDownload(ctx, task.URL, task.ID); err != nil {
+					slog.ErrorContext(ctx, "Failed to start download", slog.Any("error", err.Error()))
+					continue
 				}
 
-				err = w.cacheService.AcknowledgeTask(ctx, w.workerID, task.ID)
+				slog.InfoContext(ctx, "Started task", slog.String("task_id", task.ID), slog.String("url", task.URL))
+				err = w.cacheService.AcknowledgeTask(ctx, w.workerID, task.QueueID)
 				if err != nil {
 					continue
 				}
