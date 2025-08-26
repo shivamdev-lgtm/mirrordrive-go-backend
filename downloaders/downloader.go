@@ -7,7 +7,7 @@ import (
 )
 
 type Downloader interface {
-	StartDownload(c context.Context, url string) (*models.Status, error)
+	StartDownload(c context.Context, url, taskID string) (string, error)
 	PauseDownload(c context.Context, downloadID string) error
 	ResumeDownload(c context.Context, downloadID string) error
 	CancelDownload(c context.Context, downloadID string) error
