@@ -40,6 +40,23 @@ func NewRoutes(requestHandler *handlers.RequestHandler) Routes {
 			IsBlacklisted:  false,
 			HandlerFunc:    requestHandler.MirrorRequestHandler,
 		},
+		Route{
+			Name:           "Get Mirror Status",
+			Method:         http.MethodGet,
+			Pattern:        "/mirror/:task_id",
+			ProtectedRoute: true,
+			IsBlacklisted:  false,
+			HandlerFunc:    requestHandler.GetMirrorStatusHandler,
+		},
+
+		Route{
+			Name:           "Webhook: Auth0 User Created or Updated",
+			Method:         http.MethodPost,
+			Pattern:        "/auth0/users",
+			ProtectedRoute: false,
+			IsBlacklisted:  false,
+			HandlerFunc:    requestHandler.Auth0UserCreatedOrUpdatedWebhookHandler,
+		},
 	}
 }
 

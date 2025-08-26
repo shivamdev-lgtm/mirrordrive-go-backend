@@ -1,9 +1,17 @@
 package models
 
+import (
+	"net/url"
+
+	"github.com/go-playground/validator/v10"
+	"github.com/shivamdev-lgtm/go-mirror/utils"
+)
+
 type Task struct {
-	ID     string `json:"id,omitempty"`
-	URL    string `json:"url" binding:"required"`
-	UserID string `json:"user_id,omitempty"`
+	ID      string `json:"id,omitempty"`
+	URL     string `json:"url" binding:"required"`
+	UserID  string `json:"user_id,omitempty"`
+	QueueID string `json:"-"`
 }
 
 func (t Task) JSON() map[string]any {
@@ -30,8 +38,26 @@ func FromJSON(data map[string]any) Task {
 	return task
 }
 
+// custom validator for URL or magnet
+func LinkValidator(fl validator.FieldLevel) bool {
+	val := fl.Field().String()
+
+	// Magnet link regex (basic check)
+	if utils.IsMagnetLink(val) {
+		return true
+	}
+
+	// Try parsing as a normal URL
+	u, err := url.ParseRequestURI(val)
+	if err == nil && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "ftp") {
+		return true
+	}
+
+	return false
+}
+
 type TaskRequest struct {
-	URL string `json:"url,omitempty"`
+	URL string `json:"url,omitempty" binding:"required,link"`
 }
 
 type TaskResponse struct {

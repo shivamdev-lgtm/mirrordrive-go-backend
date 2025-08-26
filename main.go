@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
+	"github.com/go-playground/validator/v10"
 	"github.com/joho/godotenv"
 	"github.com/redis/go-redis/v9"
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
@@ -41,21 +44,29 @@ func main() {
 	aria2cJSONRPC := os.Getenv("ARIA2C_JSONRPC_ENDPOINT")
 	redisURL := os.Getenv("REDIS_URL")
 	redisPassword := os.Getenv("REDIS_PASSWORD")
+	port := os.Getenv("PORT")
+	auth0WebhookToken := os.Getenv("AUTH0_SECRET_TOKEN")
+
+	// Register custom validation
+	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
+		v.RegisterValidation("link", models.LinkValidator)
+	}
+
 	workerCount, err := strconv.ParseUint(os.Getenv("WORKER_COUNT"), 10, 32)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error parsing WORKER_COUNT", slog.Any("error", err.Error()))
 		return
 	}
 
-	aria2cClient, err := arigo.Dial(aria2cJSONRPC, "")
+	aria2cClient, err := arigo.DialContext(ctx, aria2cJSONRPC, "")
 	if err != nil {
 		slog.ErrorContext(ctx, "There was an error connecting to aria2c", slog.Any("error", err.Error()))
 		return
 	}
 
-	defer aria2cClient.Close()
+	// defer aria2cClient.Close()
 
-	aria2Downloader := downloaders.NewAria2cDownloader(&aria2cClient)
+	aria2Downloader := downloaders.NewAria2cDownloader(aria2cClient)
 
 	rdb := redis.NewClient(&redis.Options{
 		Addr:     redisURL,
@@ -91,18 +102,25 @@ func main() {
 	server := gin.Default()
 	api := server.Group("/api")
 
-	requestHandler := handlers.NewRequestHandler(cacheService)
+	db, err := sql.Open("postgres", os.Getenv("DATABASE_URL"))
+	if err != nil {
+		slog.ErrorContext(ctx, "Error connecting to database", slog.Any("error", err.Error()))
+		return
+	}
+	defer db.Close()
+	dbSerivce := services.NewMirrorService(db)
+	requestHandler := handlers.NewRequestHandler(cacheService, &aria2Downloader, dbSerivce, auth0WebhookToken)
 	r := router.NewRoutes(requestHandler)
 	router.AttachRoutes(api, r, middleware.CheckJWT(ctx, issuer, audience))
 
 	// HTTP server with graceful shutdown
 	srv := &http.Server{
-		Addr:    "0.0.0.0:3000",
+		Addr:    "0.0.0.0:" + port,
 		Handler: server,
 	}
 
 	go func() {
-		slog.Info("Server listening on http://localhost:3000")
+		slog.Info("Server listening on http://localhost:" + port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("HTTP server error", slog.Any("error", err))
 			stop()

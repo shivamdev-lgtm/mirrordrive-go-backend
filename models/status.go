@@ -22,6 +22,6 @@ type Status struct {
 	SizeInBytes            uint     `json:"size_bytes,omitempty"`
 	SpeedInBytesPerSecond  uint     `json:"speed,omitempty"`
 	Name                   string   `json:"name,omitempty"`
-	Path                   string   `json:"path,omitempty"`
+	Path                   string   `json:"-"`
 	TaskType               TaskType `json:"task_type,omitempty"` // Whether the task is a download or an upload or other
 }

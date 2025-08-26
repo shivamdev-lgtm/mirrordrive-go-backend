@@ -89,14 +89,15 @@ func (r *RedisCacheService) DequeueTask(ctx context.Context, count int64, groupI
 	for _, stream := range res {
 		for _, message := range stream.Messages {
 			task := models.FromJSON(message.Values)
+			task.QueueID = message.ID
 			tasks = append(tasks, task)
 		}
 	}
 	return tasks, nil
 }
 
-func (r *RedisCacheService) AcknowledgeTask(ctx context.Context, workerID string, messageIDs ...string) error {
-	_, err := r.client.XAck(ctx, string(models.TaskStream), workerID, messageIDs...).Result()
+func (r *RedisCacheService) AcknowledgeTask(ctx context.Context, groupID string, messageIDs ...string) error {
+	_, err := r.client.XAck(ctx, string(models.TaskStream), groupID, messageIDs...).Result()
 	if err != nil {
 		slog.ErrorContext(ctx, "Error acknowledging message", slog.Any("error", err.Error()))
 		return err
