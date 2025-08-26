@@ -1,0 +1,12 @@
+services:
+  redis:
+    image: redis
+    container_name: mirror-bot
+    command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data  # persist Redis data
+
+volumes:
+  redis_data:
