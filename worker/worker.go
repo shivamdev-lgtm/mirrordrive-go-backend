@@ -18,17 +18,17 @@ type TaskWorker struct {
 	cacheService    services.CacheService
 	aria2Downloader downloaders.Downloader
 	pollInterval    time.Duration
-	quitChan        chan struct{}
+	context         context.Context
 	workerID        string
 	consumerID      string
 }
 
-func NewTaskWorker(cacheService services.CacheService, downloader downloaders.Downloader, pollInterval time.Duration, workerID string, consumerID string) *TaskWorker {
+func NewTaskWorker(cacheService services.CacheService, downloader downloaders.Downloader, pollInterval time.Duration, workerID string, consumerID string, context context.Context) *TaskWorker {
 	return &TaskWorker{
 		cacheService:    cacheService,
 		aria2Downloader: downloader,
 		pollInterval:    pollInterval,
-		quitChan:        make(chan struct{}),
+		context:         context,
 		workerID:        workerID,
 		consumerID:      consumerID,
 	}
@@ -37,7 +37,7 @@ func NewTaskWorker(cacheService services.CacheService, downloader downloaders.Do
 func (w *TaskWorker) Start(ctx context.Context) {
 	for {
 		select {
-		case <-w.quitChan:
+		case <-w.context.Done():
 			return
 		case <-time.After(w.pollInterval):
 			res, err := w.cacheService.DequeueTask(ctx, 1, w.workerID, w.consumerID)
