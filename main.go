@@ -2,21 +2,28 @@ package main
 
 import (
 	"context"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
+	"strings"
+	"sync"
+	"syscall"
 	"time"
 
-	"github.com/MyAnimeStream/arias/aria2"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 	"github.com/redis/go-redis/v9"
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
 	"github.com/shivamdev-lgtm/go-mirror/handlers"
 	middleware "github.com/shivamdev-lgtm/go-mirror/middlewares"
+	"github.com/shivamdev-lgtm/go-mirror/models"
+	"github.com/shivamdev-lgtm/go-mirror/router"
 	"github.com/shivamdev-lgtm/go-mirror/services"
 	"github.com/shivamdev-lgtm/go-mirror/worker"
+	"github.com/siku2/arigo"
 )
 
 var (
@@ -40,17 +47,7 @@ func main() {
 		return
 	}
 
-	router := gin.Default()
-
-	api := router.Group("/api")
-
-	api.GET("/ping", handlers.HealthHandler)
-
-	private := api.Use(middleware.CheckJWT(ctx, issuer, audience))
-
-	private.GET("/private", handlers.SamplePrivateHandler)
-
-	aria2cClient, err := aria2.Dial(aria2cJSONRPC)
+	aria2cClient, err := arigo.Dial(aria2cJSONRPC, "")
 	if err != nil {
 		slog.ErrorContext(ctx, "There was an error connecting to aria2c", slog.Any("error", err.Error()))
 		return
@@ -65,21 +62,64 @@ func main() {
 		Password: redisPassword,
 		DB:       0,
 	})
+	defer rdb.Close()
 
-	for i := uint64(1); i <= workerCount; i++ {
-		go setupWorker(rdb, aria2Downloader, "worker-1", "consumer-"+strconv.FormatUint(i, 10))
+	_, err = rdb.XGroupCreateMkStream(ctx, string(models.TaskStream), "mirror_group", "$").Result()
+	if err != nil && !strings.Contains(err.Error(), "BUSYGROUP") {
+		log.Fatalf("could not create group: %v", err)
 	}
 
-	slog.InfoContext(ctx, "Server listening on http://localhost:3000")
-	if err := http.ListenAndServe("0.0.0.0:3000", router); err != nil {
-		slog.ErrorContext(ctx, "There was an error with the http server", slog.Any("error", err.Error()))
-	}
-}
-
-func setupWorker(rdb *redis.Client, aria2cDownloader downloaders.Aria2cDownloader, workerID string, consumerID string) {
 	cacheService := services.NewRedisCacheService(rdb)
 
-	worker := worker.NewTaskWorker(cacheService, &aria2cDownloader, 5*time.Second, workerID, consumerID)
+	// Context for shutdown
+	shutDownCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
-	worker.Start(ctx)
+	// Start workers
+	var wg sync.WaitGroup
+	for i := uint64(1); i <= workerCount; i++ {
+		wg.Add(1)
+		consumerID := "consumer-" + strconv.FormatUint(i, 10)
+
+		go func(consumerID string) {
+			defer wg.Done()
+			w := worker.NewTaskWorker(cacheService, &aria2Downloader, 5*time.Second, "mirror_group", consumerID, shutDownCtx)
+			w.Start(ctx)
+		}(consumerID)
+	}
+
+	server := gin.Default()
+	api := server.Group("/api")
+
+	requestHandler := handlers.NewRequestHandler(cacheService)
+	r := router.NewRoutes(requestHandler)
+	router.AttachRoutes(api, r, middleware.CheckJWT(ctx, issuer, audience))
+
+	// HTTP server with graceful shutdown
+	srv := &http.Server{
+		Addr:    "0.0.0.0:3000",
+		Handler: server,
+	}
+
+	go func() {
+		slog.Info("Server listening on http://localhost:3000")
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("HTTP server error", slog.Any("error", err))
+			stop()
+		}
+	}()
+
+	<-shutDownCtx.Done()
+	slog.Info("Shutdown signal received")
+
+	// Gracefully shutdown HTTP server
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("HTTP server forced to shutdown", slog.Any("error", err))
+	}
+
+	// Wait for workers
+	wg.Wait()
+	slog.Info("All workers stopped, exiting")
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func SamplePrivateHandler(ctx *gin.Context) {
+func (h *RequestHandler) SamplePrivateHandler(ctx *gin.Context) {
 	claims, ok := ctx.Request.Context().Value(jwtmiddleware.ContextKey{}).(*validator.ValidatedClaims)
 	if !ok {
 		ctx.AbortWithStatusJSON(

@@ -1,0 +1,57 @@
+package router
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/shivamdev-lgtm/go-mirror/handlers"
+)
+
+// Route Structure of new routes.
+type Route struct {
+	Name           string
+	Method         string
+	Pattern        string
+	ProtectedRoute bool
+	IsBlacklisted  bool
+	HandlerFunc    gin.HandlerFunc
+}
+
+// Routes Array of all available routes.
+type Routes []Route
+
+// NewRoutes returns the list of available routes.
+func NewRoutes(requestHandler *handlers.RequestHandler) Routes {
+	return Routes{
+		Route{
+			Name:           "Health",
+			Method:         http.MethodGet,
+			Pattern:        "/health",
+			ProtectedRoute: false,
+			IsBlacklisted:  false,
+			HandlerFunc:    requestHandler.HealthHandler,
+		},
+
+		Route{
+			Name:           "Create Mirror Request",
+			Method:         http.MethodPost,
+			Pattern:        "/mirror",
+			ProtectedRoute: true,
+			IsBlacklisted:  false,
+			HandlerFunc:    requestHandler.MirrorRequestHandler,
+		},
+	}
+}
+
+// AttachRoutes Attaches routes to the provided server.
+func AttachRoutes(server *gin.RouterGroup, routes Routes, authMiddleware gin.HandlerFunc) {
+	for _, route := range routes {
+		if route.ProtectedRoute {
+			server.
+				Handle(route.Method, route.Pattern, authMiddleware, route.HandlerFunc)
+		} else {
+			server.
+				Handle(route.Method, route.Pattern, route.HandlerFunc)
+		}
+	}
+}
