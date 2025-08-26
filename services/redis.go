@@ -70,9 +70,9 @@ func (r *RedisCacheService) EnqueueTask(ctx context.Context, task models.Task) e
 	return nil
 }
 
-func (r *RedisCacheService) DequeueTask(ctx context.Context, count int64, workerID string, consumerID string) ([]models.Task, error) {
+func (r *RedisCacheService) DequeueTask(ctx context.Context, count int64, groupID string, consumerID string) ([]models.Task, error) {
 	res, err := r.client.XReadGroup(ctx, &redis.XReadGroupArgs{
-		Group:    consumerID,
+		Group:    groupID,
 		Consumer: consumerID,
 		Streams:  []string{string(models.TaskStream), ">"},
 		Count:    count,
