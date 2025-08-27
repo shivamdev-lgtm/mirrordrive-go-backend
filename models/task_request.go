@@ -22,7 +22,7 @@ func (t Task) JSON() map[string]any {
 	}
 }
 
-func FromJSON(data map[string]any) Task {
+func NewTaskFromJSON(data map[string]any) Task {
 	task := Task{}
 
 	if id, ok := data["id"].(string); ok {

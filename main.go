@@ -87,6 +87,15 @@ func main() {
 	shutDownCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Dialing Postgres and creating DB service
+	db, err := sql.Open("postgres", os.Getenv("DATABASE_URL"))
+	if err != nil {
+		slog.ErrorContext(ctx, "Error connecting to database", slog.Any("error", err.Error()))
+		return
+	}
+	defer db.Close()
+	dbSerivce := services.NewMirrorService(db)
+
 	// Start workers
 	var wg sync.WaitGroup
 	channel := make(chan struct{}, workerCount)
@@ -96,7 +105,7 @@ func main() {
 
 		go func(consumerID string) {
 			defer wg.Done()
-			w := worker.NewTaskWorker(cacheService, &aria2Downloader, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
+			w := worker.NewTaskWorker(cacheService, dbSerivce, &aria2Downloader, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
 			w.Start(ctx)
 		}(consumerID)
 	}
@@ -104,13 +113,6 @@ func main() {
 	server := gin.Default()
 	api := server.Group("/api")
 
-	db, err := sql.Open("postgres", os.Getenv("DATABASE_URL"))
-	if err != nil {
-		slog.ErrorContext(ctx, "Error connecting to database", slog.Any("error", err.Error()))
-		return
-	}
-	defer db.Close()
-	dbSerivce := services.NewMirrorService(db)
 	requestHandler := handlers.NewRequestHandler(cacheService, &aria2Downloader, dbSerivce, auth0WebhookToken)
 	r := router.NewRoutes(requestHandler)
 	router.AttachRoutes(api, r, middleware.CheckJWT(ctx, issuer, audience))

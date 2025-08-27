@@ -36,7 +36,7 @@ func (h *RequestHandler) Auth0UserCreatedOrUpdatedWebhookHandler(c *gin.Context)
 	}
 
 	if auth0User.Type == models.Auth0WebHookTypeUserDeleted {
-		if err := h.dbService.DeleteUserByAuth0ID(auth0User.Data.Object.ID); err != nil {
+		if err := h.dbService.DeleteUserByAuth0ID(c, auth0User.Data.Object.ID); err != nil {
 			slog.ErrorContext(c, "Failed to delete user", slog.String("auth0_user_id", auth0User.Data.Object.ID), slog.Any("error", err))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete user"})
 			return

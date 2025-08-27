@@ -19,7 +19,7 @@ func NewAria2cDownloader(client *arigo.Client, rootDir string) Aria2cDownloader 
 	return Aria2cDownloader{client: client, rootDir: rootDir}
 }
 
-func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string, onComplete DownloaderEventFunc, onCancelled DownloaderEventFunc) (string, error) {
+func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string, onComplete, onCancelled, onError, onStart DownloaderEventFunc) (string, error) {
 	downloadDir := path.Join(a.rootDir, "downloads", taskID)
 	if err := os.MkdirAll(downloadDir, os.ModePerm); err != nil {
 		slog.ErrorContext(ctx, "Error creating download directory", slog.Any("error", err.Error()))
@@ -34,6 +34,23 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string
 		slog.ErrorContext(ctx, "Error starting download", slog.Any("error", err.Error()))
 		return "", err
 	}
+
+	a.client.Subscribe(arigo.ErrorEvent, func(event *arigo.DownloadEvent) {
+		if event.GID != gid.GID {
+			return
+		}
+
+		slog.ErrorContext(ctx, "Download error", slog.String("gid", event.GID), slog.String("message", "Download failed"))
+		onError(ctx, event.GID, taskID, downloadDir)
+	})
+
+	a.client.Subscribe(arigo.StartEvent, func(event *arigo.DownloadEvent) {
+		if event.GID != gid.GID {
+			return
+		}
+
+		onStart(ctx, event.GID, taskID, downloadDir)
+	})
 
 	a.client.Subscribe(arigo.CompleteEvent, func(event *arigo.DownloadEvent) {
 		if event.GID != gid.GID {
@@ -88,11 +105,13 @@ func (a *Aria2cDownloader) GetStatus(ctx context.Context, downloadID string) (*m
 	}
 
 	return &models.Status{
+		DownloadID:             status.GID,
 		CompletedLengthInBytes: status.CompletedLength,
 		SizeInBytes:            status.TotalLength,
 		SpeedInBytesPerSecond:  status.DownloadSpeed,
-		Name:                   status.BitTorrent.Info.Name,
+		Name:                   path.Base(status.Files[0].Path),
 		Path:                   status.Dir,
-		TaskType:               models.Download,
+		TaskType:               models.TaskDownloading,
+		ErrorMessage:           status.ErrorMessage,
 	}, nil
 }

@@ -14,7 +14,12 @@ import (
 type Service interface {
 	UpsertUser(context.Context, *models.Auth0User) (string, error)
 	GetUserByID(context.Context, string) (*models.User, error)
-	DeleteUserByAuth0ID(string) error
+	GetUserIDByAuth0ID(ctx context.Context, auth0ID string) (string, error)
+	DeleteUserByAuth0ID(context.Context, string) error
+	InsertTask(ctx context.Context, status *models.Task) error
+	GetTaskStatusByID(ctx context.Context, taskID string) (*models.Status, error)
+	GetTasksByUserID(ctx context.Context, userID string) ([]*models.Status, error)
+	UpdateTask(ctx context.Context, status *models.Status) error
 }
 
 type MirrorService struct {
@@ -28,6 +33,9 @@ func NewMirrorService(db *sql.DB) *MirrorService {
 var (
 	ErrUserUpsertFailed = errors.New("failed to upsert user")
 	ErrGetUserFailed    = errors.New("failed to get user by ID")
+	ErrInsertTaskFailed = errors.New("failed to insert task")
+	ErrUpdateTaskFailed = errors.New("failed to update task")
+	ErrGetTaskFailed    = errors.New("failed to get task by ID")
 )
 
 func (s *MirrorService) UpsertUser(ctx context.Context, user *models.Auth0User) (string, error) {
@@ -105,6 +113,8 @@ func (s *MirrorService) GetUserByID(ctx context.Context, id string) (*models.Use
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
+
+		slog.ErrorContext(ctx, "Error getting user by ID", slog.Any("error", err.Error()))
 		return nil, ErrGetUserFailed
 	}
 
@@ -117,8 +127,170 @@ func (s *MirrorService) GetUserByID(ctx context.Context, id string) (*models.Use
 	return user, nil
 }
 
-func (s *MirrorService) DeleteUserByAuth0ID(userID string) error {
+func (s *MirrorService) GetUserByAuth0ID(ctx context.Context, auth0ID string) (*models.User, error) {
+	query := `SELECT 
+		user_id, auth0_id, email, email_verified, username, phone_number, phone_verified,
+		created_at, updated_at, app_metadata, user_metadata, picture,
+		name, nickname, multifactor, last_ip, last_login,
+		logins_count, blocked, given_name, family_name
+	FROM users WHERE auth0_id = $1 AND deleted <> TRUE;`
+
+	user := &models.User{}
+	var multifactor []sql.NullString
+	err := s.db.QueryRowContext(ctx, query, auth0ID).Scan(
+		&user.UserID, &user.ID, &user.Email, &user.EmailVerified, &user.Username, &user.PhoneNumber, &user.PhoneVerified,
+		&user.CreatedAt, &user.UpdatedAt, &user.AppMetadata, &user.UserMetadata, &user.Picture,
+		&user.Name, &user.Nickname, pq.Array(&multifactor), &user.LastIP, &user.LastLogin,
+		&user.LoginsCount, &user.Blocked, &user.GivenName, &user.FamilyName,
+	)
+
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+
+		slog.ErrorContext(ctx, "Error getting user by ID", slog.Any("error", err.Error()))
+		return nil, ErrGetUserFailed
+	}
+
+	for _, mf := range multifactor {
+		if mf.Valid {
+			user.Multifactor = append(user.Multifactor, mf.String)
+		}
+	}
+
+	return user, nil
+}
+
+func (s *MirrorService) GetUserIDByAuth0ID(ctx context.Context, auth0ID string) (string, error) {
+	query := `SELECT user_id FROM users WHERE auth0_id = $1 AND deleted <> TRUE;`
+
+	var id string
+	err := s.db.QueryRowContext(ctx, query, auth0ID).Scan(&id)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return "", nil
+		}
+
+		slog.ErrorContext(ctx, "Error getting user ID by Auth0 ID", slog.Any("error", err.Error()))
+		return "", ErrGetUserFailed
+	}
+
+	return id, nil
+}
+
+func (s *MirrorService) DeleteUserByAuth0ID(ctx context.Context, userID string) error {
 	query := `UPDATE users SET deleted = TRUE WHERE auth0_id = $1;`
-	_, err := s.db.Exec(query, userID)
+	_, err := s.db.ExecContext(ctx, query, userID)
 	return err
+}
+
+func (s *MirrorService) InsertTask(ctx context.Context, task *models.Task) error {
+	query := `
+		INSERT INTO tasks (
+			task_id, initiated_by_user_id, is_public, url
+		) VALUES ($1, $2, $3, $4);
+	`
+
+	if _, err := s.db.ExecContext(ctx, query, task.ID,
+		task.UserID, true, task.URL,
+	); err != nil {
+		slog.ErrorContext(ctx, "Error inserting task", slog.Any("error", err.Error()))
+		return ErrInsertTaskFailed
+	}
+
+	return nil
+}
+
+func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*models.Status, error) {
+	query := `
+		SELECT task_id, download_id, initiated_by_user_id,
+		       name, path, task_type, is_public, size_in_bytes,
+		       created_at_utc, updated_at_utc
+		FROM tasks
+		WHERE task_id = $1;
+	`
+
+	row := s.db.QueryRowContext(ctx, query, taskID)
+	var status models.Status
+	err := row.Scan(
+		&status.TaskID, &status.DownloadID, &status.InitiatedByUserID,
+		&status.Name, &status.Path, &status.TaskType, &status.IsPublic,
+		&status.CreatedAtUTC, &status.UpdatedAtUTC,
+	)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+
+		slog.ErrorContext(ctx, "Error getting task by ID", slog.Any("error", err.Error()))
+		return nil, ErrGetTaskFailed
+	}
+	return &status, nil
+}
+
+func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string) ([]*models.Status, error) {
+	query := `
+		SELECT task_id, download_id, initiated_by_user_id,
+		       name, path, task_type, is_public,
+		       created_at_utc, updated_at_utc
+		FROM tasks
+		WHERE initiated_by_user_id = $1;
+	`
+
+	rows, err := s.db.QueryContext(ctx, query, userID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error getting tasks by user ID", slog.Any("error", err.Error()))
+		return nil, ErrGetTaskFailed
+	}
+	defer rows.Close()
+
+	var tasks []*models.Status
+	for rows.Next() {
+		var s models.Status
+		err := rows.Scan(
+			&s.TaskID, &s.DownloadID, &s.InitiatedByUserID,
+			&s.Name, &s.Path, &s.TaskType, &s.IsPublic,
+			&s.CreatedAtUTC, &s.UpdatedAtUTC,
+		)
+		if err != nil {
+			return nil, ErrGetTaskFailed
+		}
+		tasks = append(tasks, &s)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, ErrGetTaskFailed
+	}
+
+	return tasks, nil
+}
+
+func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) error {
+	query := `
+		UPDATE tasks SET
+			download_id = $1,
+			name = $2,
+			path = $3,
+			task_type = $4,
+			size_in_bytes = $5,
+			error_message = $6,
+			updated_at_utc = NOW()
+		WHERE task_id = $7;
+	`
+
+	if _, err := s.db.ExecContext(ctx, query,
+		status.DownloadID,
+		status.Name,
+		status.Path,
+		status.TaskType,
+		status.SizeInBytes,
+		status.ErrorMessage,
+		status.TaskID,
+	); err != nil {
+		slog.ErrorContext(ctx, "Error updating task", slog.Any("error", err.Error()))
+		return ErrUpdateTaskFailed
+	}
+
+	return nil
 }

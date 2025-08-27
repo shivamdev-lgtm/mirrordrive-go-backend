@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -16,12 +18,22 @@ type CacheService interface {
 	EnqueueTask(ctx context.Context, task models.Task) error
 	DequeueTask(ctx context.Context, count int64, workerID string, consumerID string) ([]models.Task, error)
 	AcknowledgeTask(ctx context.Context, workerID string, messageIDs ...string) error
+	SaveStatus(ctx context.Context, status *models.Status) error
+	GetStatus(ctx context.Context, taskID string) (*models.Status, error)
 }
 
 type RedisCacheService struct {
 	client *redis.Client
 	// readGroup redis.XRead
 }
+
+var (
+	ErrGetStatusCacheFailed       = errors.New("failed to get status from cache")
+	ErrSaveStatusCacheFailed      = errors.New("failed to save status to cache")
+	ErrEnqueueTaskCacheFailed     = errors.New("failed to enqueue task")
+	ErrDequeueTaskCacheFailed     = errors.New("failed to dequeue task")
+	ErrAcknowledgeTaskCacheFailed = errors.New("failed to acknowledge task")
+)
 
 func NewRedisCacheService(client *redis.Client) *RedisCacheService {
 	return &RedisCacheService{client: client}
@@ -57,6 +69,42 @@ func (r *RedisCacheService) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+func (r *RedisCacheService) SaveStatus(ctx context.Context, status *models.Status) error {
+	data, err := json.Marshal(status)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error marshaling status", slog.Any("error", err.Error()))
+		return ErrSaveStatusCacheFailed
+	}
+
+	err = r.client.Set(ctx, "status:"+status.TaskID, data, 24*time.Hour).Err() // expire tasks in 1 day
+	if err != nil {
+		slog.ErrorContext(ctx, "Error saving status to redis", slog.Any("error", err.Error()))
+		return ErrSaveStatusCacheFailed
+	}
+
+	return nil
+}
+
+func (r *RedisCacheService) GetStatus(ctx context.Context, taskID string) (*models.Status, error) {
+	result, err := r.client.Get(ctx, "status:"+taskID).Bytes()
+	if err != nil {
+		slog.ErrorContext(ctx, "Error getting status from redis", slog.Any("error", err.Error()))
+		return nil, ErrGetStatusCacheFailed
+	}
+
+	if len(result) == 0 {
+		return nil, nil
+	}
+
+	status := models.Status{}
+	if err := json.Unmarshal(result, &status); err != nil {
+		slog.ErrorContext(ctx, "Error unmarshaling status", slog.Any("error", err.Error()))
+		return nil, ErrGetStatusCacheFailed
+	}
+
+	return &status, nil
+}
+
 func (r *RedisCacheService) EnqueueTask(ctx context.Context, task models.Task) error {
 	_, err := r.client.XAdd(ctx, &redis.XAddArgs{
 		Stream: string(models.TaskStream),
@@ -64,7 +112,7 @@ func (r *RedisCacheService) EnqueueTask(ctx context.Context, task models.Task) e
 	}).Result()
 	if err != nil {
 		slog.ErrorContext(ctx, "Error adding task to stream", slog.Any("error", err.Error()))
-		return err
+		return ErrEnqueueTaskCacheFailed
 	}
 
 	return nil
@@ -81,14 +129,14 @@ func (r *RedisCacheService) DequeueTask(ctx context.Context, count int64, groupI
 
 	if err != nil && err != redis.Nil {
 		slog.ErrorContext(ctx, "Error reading from stream", slog.Any("error", err.Error()))
-		return nil, err
+		return nil, ErrDequeueTaskCacheFailed
 	}
 
 	var tasks []models.Task
 
 	for _, stream := range res {
 		for _, message := range stream.Messages {
-			task := models.FromJSON(message.Values)
+			task := models.NewTaskFromJSON(message.Values)
 			task.QueueID = message.ID
 			tasks = append(tasks, task)
 		}
@@ -100,7 +148,7 @@ func (r *RedisCacheService) AcknowledgeTask(ctx context.Context, groupID string,
 	_, err := r.client.XAck(ctx, string(models.TaskStream), groupID, messageIDs...).Result()
 	if err != nil {
 		slog.ErrorContext(ctx, "Error acknowledging message", slog.Any("error", err.Error()))
-		return err
+		return ErrAcknowledgeTaskCacheFailed
 	}
 
 	return nil
