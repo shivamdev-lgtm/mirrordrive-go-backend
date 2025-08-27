@@ -16,7 +16,7 @@ func NewAria2cDownloader(client *arigo.Client) Aria2cDownloader {
 	return Aria2cDownloader{client: client}
 }
 
-func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string) (string, error) {
+func (a *Aria2cDownloader) StartDownload(ctx context.Context, url string, onComplete OnDownloadCompleteFunc) (string, error) {
 	gid, err := a.client.AddURI(arigo.URIs(url), &arigo.Options{
 		AllowOverwrite: true,
 	})
@@ -24,6 +24,21 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string
 		slog.ErrorContext(ctx, "Error starting download", slog.Any("error", err.Error()))
 		return "", err
 	}
+
+	a.client.Subscribe(arigo.CompleteEvent, func(event *arigo.DownloadEvent) {
+		if event.GID != gid.GID {
+			return
+		}
+
+		status, err := a.client.TellStatus(event.GID)
+		if err != nil {
+			slog.ErrorContext(ctx, "Error getting status on download complete", slog.Any("error", err.Error()))
+			return
+		}
+
+		filePath := status.Dir + "/" + status.Files[0].Path
+		onComplete(event.GID, "", filePath)
+	})
 
 	slog.InfoContext(ctx, "Download started", slog.String("gid", gid.String()), slog.String("url", url))
 

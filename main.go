@@ -88,13 +88,14 @@ func main() {
 
 	// Start workers
 	var wg sync.WaitGroup
+	channel := make(chan struct{}, workerCount)
 	for i := uint64(1); i <= workerCount; i++ {
 		wg.Add(1)
 		consumerID := "consumer-" + strconv.FormatUint(i, 10)
 
 		go func(consumerID string) {
 			defer wg.Done()
-			w := worker.NewTaskWorker(cacheService, &aria2Downloader, 5*time.Second, "mirror_group", consumerID, shutDownCtx)
+			w := worker.NewTaskWorker(cacheService, &aria2Downloader, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
 			w.Start(ctx)
 		}(consumerID)
 	}
