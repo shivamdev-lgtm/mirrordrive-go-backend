@@ -46,6 +46,7 @@ func main() {
 	redisPassword := os.Getenv("REDIS_PASSWORD")
 	port := os.Getenv("PORT")
 	auth0WebhookToken := os.Getenv("AUTH0_SECRET_TOKEN")
+	rootDownloadDir := os.Getenv("DOWNLOAD_DIR")
 
 	// Register custom validation
 	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
@@ -66,7 +67,7 @@ func main() {
 
 	// defer aria2cClient.Close()
 
-	aria2Downloader := downloaders.NewAria2cDownloader(aria2cClient)
+	aria2Downloader := downloaders.NewAria2cDownloader(aria2cClient, rootDownloadDir)
 
 	rdb := redis.NewClient(&redis.Options{
 		Addr:     redisURL,

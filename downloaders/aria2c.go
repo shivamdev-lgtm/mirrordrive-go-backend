@@ -3,22 +3,32 @@ package downloaders
 import (
 	"context"
 	"log/slog"
+	"os"
+	"path"
 
 	"github.com/shivamdev-lgtm/go-mirror/models"
 	"github.com/siku2/arigo"
 )
 
 type Aria2cDownloader struct {
-	client *arigo.Client
+	client  *arigo.Client
+	rootDir string // Root directory where downloads will be stored.
 }
 
-func NewAria2cDownloader(client *arigo.Client) Aria2cDownloader {
-	return Aria2cDownloader{client: client}
+func NewAria2cDownloader(client *arigo.Client, rootDir string) Aria2cDownloader {
+	return Aria2cDownloader{client: client, rootDir: rootDir}
 }
 
-func (a *Aria2cDownloader) StartDownload(ctx context.Context, url string, onComplete OnDownloadCompleteFunc) (string, error) {
+func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string, onComplete DownloaderEventFunc, onCancelled DownloaderEventFunc) (string, error) {
+	downloadDir := path.Join(a.rootDir, "downloads", taskID)
+	if err := os.MkdirAll(downloadDir, os.ModePerm); err != nil {
+		slog.ErrorContext(ctx, "Error creating download directory", slog.Any("error", err.Error()))
+		return "", err
+	}
+
 	gid, err := a.client.AddURI(arigo.URIs(url), &arigo.Options{
 		AllowOverwrite: true,
+		Dir:            downloadDir,
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "Error starting download", slog.Any("error", err.Error()))
@@ -30,14 +40,15 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url string, onComp
 			return
 		}
 
-		status, err := a.client.TellStatus(event.GID)
-		if err != nil {
-			slog.ErrorContext(ctx, "Error getting status on download complete", slog.Any("error", err.Error()))
+		onComplete(ctx, event.GID, taskID, downloadDir)
+	})
+
+	a.client.Subscribe(arigo.StopEvent, func(event *arigo.DownloadEvent) {
+		if event.GID != gid.GID {
 			return
 		}
 
-		filePath := status.Dir + "/" + status.Files[0].Path
-		onComplete(event.GID, "", filePath)
+		onCancelled(ctx, event.GID, taskID, downloadDir)
 	})
 
 	slog.InfoContext(ctx, "Download started", slog.String("gid", gid.String()), slog.String("url", url))

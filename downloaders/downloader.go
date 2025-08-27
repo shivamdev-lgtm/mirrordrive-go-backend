@@ -6,10 +6,10 @@ import (
 	"github.com/shivamdev-lgtm/go-mirror/models"
 )
 
-type OnDownloadCompleteFunc func(downloadID, taskID, filePath string)
+type DownloaderEventFunc func(ctx context.Context, downloadID, taskID, filePath string)
 
 type Downloader interface {
-	StartDownload(c context.Context, url string, onComplete OnDownloadCompleteFunc) (string, error)
+	StartDownload(c context.Context, url, taskID string, onComplete DownloaderEventFunc, onCancelled DownloaderEventFunc) (string, error)
 	PauseDownload(c context.Context, downloadID string) error
 	ResumeDownload(c context.Context, downloadID string) error
 	CancelDownload(c context.Context, downloadID string) error

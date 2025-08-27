@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
@@ -41,7 +42,7 @@ func (w *TaskWorker) Start(ctx context.Context) {
 		select {
 		case <-w.context.Done():
 			return
-		default:
+		case <-time.After(w.pollInterval):
 			res, err := w.cacheService.DequeueTask(ctx, 1, w.workerID, w.consumerID)
 			if err != nil {
 				continue
@@ -53,9 +54,7 @@ func (w *TaskWorker) Start(ctx context.Context) {
 
 			for _, task := range res {
 				slog.InfoContext(ctx, "Processing task", slog.String("task_id", task.ID), slog.String("url", task.URL))
-				if _, err := w.aria2Downloader.StartDownload(ctx, task.URL, func(downloadID, taskID, filePath string) {
-					w.onDownloadComplete(ctx, downloadID, taskID, filePath)
-				}); err != nil {
+				if _, err := w.aria2Downloader.StartDownload(ctx, task.URL, task.ID, w.onDownloadComplete, w.onDownloadCancelled); err != nil {
 					<-w.channel
 					slog.ErrorContext(ctx, "Failed to start download", slog.Any("error", err.Error()))
 					continue
@@ -73,5 +72,15 @@ func (w *TaskWorker) Start(ctx context.Context) {
 
 func (w *TaskWorker) onDownloadComplete(context context.Context, downloadID, taskID, filePath string) {
 	slog.InfoContext(context, "Download completed", slog.String("download_id", downloadID), slog.String("task_id", taskID), slog.String("file_path", filePath))
+	<-w.channel
+
+	// Initiate further processing like extraction or archiving if needed followed by uploading.
+}
+
+func (w *TaskWorker) onDownloadCancelled(context context.Context, downloadID, taskID, filePath string) {
+	slog.InfoContext(context, "Download cancelled", slog.String("download_id", downloadID), slog.String("task_id", taskID), slog.String("file_path", filePath))
+	if err := os.Remove(filePath); err != nil {
+		slog.ErrorContext(context, "Error removing file after cancellation", slog.Any("error", err.Error()), slog.String("file_path", filePath))
+	}
 	<-w.channel
 }

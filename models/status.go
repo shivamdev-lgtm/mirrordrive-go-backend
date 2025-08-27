@@ -18,6 +18,7 @@ var (
 
 type Status struct {
 	TaskID                 string   `json:"task_id,omitempty"`
+	DownloadID             string   `json:"download_id,omitempty"`
 	CompletedLengthInBytes uint     `json:"completed_length_bytes,omitempty"`
 	SizeInBytes            uint     `json:"size_bytes,omitempty"`
 	SpeedInBytesPerSecond  uint     `json:"speed,omitempty"`
