@@ -11,6 +11,7 @@ const (
 	EventStart          = "start"
 	EventComplete       = "complete"
 	EventCancelled      = "cancelled"
+	EventProgress       = "progress"
 	EventError          = "error"
 	EventBTMetaComplete = "bt_meta_complete"
 )
@@ -22,6 +23,14 @@ type DownloaderEvent struct {
 	TaskID     string
 	FilePath   string
 	Error      string
+
+	*DownloadProgress // only present for progress events
+}
+
+type DownloadProgress struct {
+	TotalBytes      uint64
+	DownloadedBytes uint64
+	DownloadSpeed   uint // bytes per second
 }
 
 // Handler function for any event

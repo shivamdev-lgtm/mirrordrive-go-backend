@@ -5,18 +5,53 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"sync"
+	"time"
 
 	"github.com/shivamdev-lgtm/go-mirror/models"
 	"github.com/siku2/arigo"
 )
 
 type Aria2cDownloader struct {
-	client  *arigo.Client
-	rootDir string // Root directory where downloads will be stored.
+	client                 *arigo.Client
+	rootDir                string // Root directory where downloads will be stored.
+	progressUpdateInterval uint   // Interval in ms for progress updates.
 }
 
-func NewAria2cDownloader(client *arigo.Client, rootDir string) Aria2cDownloader {
-	return Aria2cDownloader{client: client, rootDir: rootDir}
+func NewAria2cDownloader(client *arigo.Client, rootDir string, progressUpdateInterval uint) Aria2cDownloader {
+	return Aria2cDownloader{client: client, rootDir: rootDir, progressUpdateInterval: progressUpdateInterval}
+}
+
+func (a *Aria2cDownloader) startProgressNotifications(ctx context.Context, cancelProgressUpdate context.CancelFunc, gid, taskID, downloadDir string, handler DownloaderEventHandler) {
+	ticker := time.NewTicker(time.Duration(a.progressUpdateInterval) * time.Millisecond)
+	defer ticker.Stop()
+	defer cancelProgressUpdate()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			status, err := a.client.TellStatus(gid)
+			if err != nil {
+				slog.ErrorContext(ctx, "Failed fetching status", slog.Any("error", err))
+				continue
+			}
+
+			// Cancel progress updates if progress update is cancelled by passing the progressCtx context
+			handler(ctx, DownloaderEvent{
+				Type:       EventProgress,
+				DownloadID: gid,
+				TaskID:     taskID,
+				FilePath:   downloadDir,
+				DownloadProgress: &DownloadProgress{
+					TotalBytes:      uint64(status.TotalLength),
+					DownloadedBytes: uint64(status.CompletedLength),
+					DownloadSpeed:   status.DownloadSpeed,
+				},
+			})
+		}
+	}
 }
 
 func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) {
@@ -35,23 +70,40 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string
 		return "", err
 	}
 
+	// Progress monitoring context
+	progressCtx, cancelProgressUpdate := context.WithCancel(ctx)
+
+	// Concurrency-safe mapping for followedBy
+	var followedByMap sync.Map // childGID -> parentTaskID
+
+	// Start progress updates in a separate goroutine
+	go a.startProgressNotifications(progressCtx, cancelProgressUpdate, gid.GID, taskID, downloadDir, handler)
+
 	// Subscribe to events
 	a.client.Subscribe(arigo.ErrorEvent, func(event *arigo.DownloadEvent) {
 		if event.GID != gid.GID {
 			return
 		}
-		handler(ctx, DownloaderEvent{Type: EventError, DownloadID: event.GID, TaskID: taskID, FilePath: downloadDir})
+		cancelProgressUpdate()
+		handler(ctx, DownloaderEvent{
+			Type:       EventError,
+			DownloadID: event.GID,
+			TaskID:     taskID,
+			FilePath:   downloadDir,
+		})
 	})
 
 	a.client.Subscribe(arigo.StartEvent, func(event *arigo.DownloadEvent) {
 		if event.GID != gid.GID {
 			return
 		}
-		handler(ctx, DownloaderEvent{Type: EventStart, DownloadID: event.GID, TaskID: taskID, FilePath: downloadDir})
+		handler(ctx, DownloaderEvent{
+			Type:       EventStart,
+			DownloadID: event.GID,
+			TaskID:     taskID,
+			FilePath:   downloadDir,
+		})
 	})
-
-	// Map to track parent-child relations
-	followedByMap := make(map[string]string) // childGID -> parentTaskID
 
 	a.client.Subscribe(arigo.CompleteEvent, func(event *arigo.DownloadEvent) {
 		status, err := a.client.TellStatus(event.GID)
@@ -60,10 +112,11 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string
 			return
 		}
 
-		// Case 1: Parent BT metadata is complete -> new child GIDs spawned
+		// Case 1: BT metadata complete -> children spawned
 		if len(status.FollowedBy) > 0 {
 			for _, child := range status.FollowedBy {
-				followedByMap[child] = taskID
+				followedByMap.Store(child, taskID)
+				cancelProgressUpdate()
 				handler(ctx, DownloaderEvent{
 					Type:       EventBTMetaComplete,
 					DownloadID: child,
@@ -74,18 +127,17 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string
 			return
 		}
 
-		// Case 2: Normal completion (could be parent without FollowedBy or a child)
-		parentTaskID, ok := followedByMap[event.GID]
-		if ok {
-			// Child completion
+		// Case 2: Normal completion (parent or child)
+		if parentTaskID, ok := followedByMap.Load(event.GID); ok {
+			cancelProgressUpdate()
 			handler(ctx, DownloaderEvent{
 				Type:       EventComplete,
 				DownloadID: event.GID,
-				TaskID:     parentTaskID,
+				TaskID:     parentTaskID.(string),
 				FilePath:   downloadDir,
 			})
 		} else if event.GID == gid.GID {
-			// Parent completion (non-BT download)
+			cancelProgressUpdate()
 			handler(ctx, DownloaderEvent{
 				Type:       EventComplete,
 				DownloadID: event.GID,
@@ -99,11 +151,25 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string
 		if event.GID != gid.GID {
 			return
 		}
-
-		handler(ctx, DownloaderEvent{Type: EventCancelled, DownloadID: event.GID, TaskID: taskID, FilePath: downloadDir})
+		cancelProgressUpdate()
+		handler(ctx, DownloaderEvent{
+			Type:       EventCancelled,
+			DownloadID: event.GID,
+			TaskID:     taskID,
+			FilePath:   downloadDir,
+		})
 	})
 
-	slog.InfoContext(ctx, "Download started", slog.String("gid", gid.String()), slog.String("url", url))
+	a.client.Subscribe(arigo.PauseEvent, func(event *arigo.DownloadEvent) {
+		if event.GID != gid.GID {
+			return
+		}
+		cancelProgressUpdate()
+	})
+
+	slog.InfoContext(ctx, "Download started",
+		slog.String("gid", gid.String()), slog.String("url", url))
+
 	return gid.GID, nil
 }
 

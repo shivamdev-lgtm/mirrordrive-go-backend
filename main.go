@@ -38,6 +38,15 @@ var (
 )
 
 func main() {
+	logger := slog.New(
+		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+			Level: slog.LevelDebug,
+		}),
+	)
+
+	// Replace the default logger
+	slog.SetDefault(logger)
+
 	err := godotenv.Load()
 	if err != nil {
 		slog.ErrorContext(ctx, "Error loading .env file")
@@ -73,7 +82,7 @@ func main() {
 	defer aria2cClient.ForcePauseAll()
 	defer aria2cClient.Close()
 
-	aria2Downloader := downloaders.NewAria2cDownloader(aria2cClient, rootDownloadDir)
+	aria2Downloader := downloaders.NewAria2cDownloader(aria2cClient, rootDownloadDir, uint(3000)) // progress notification every 3 seconds
 
 	rdb := redis.NewClient(&redis.Options{
 		Addr:     redisURL,

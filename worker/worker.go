@@ -92,6 +92,8 @@ func (w *TaskWorker) handleDownloadEvent(ctx context.Context, event downloaders.
 	switch event.Type {
 	case downloaders.EventStart:
 		w.onDownloadStarted(ctx, event)
+	case downloaders.EventProgress:
+		w.onDownloadProgress(ctx, event)
 	case downloaders.EventComplete:
 		w.onDownloadComplete(ctx, event)
 	case downloaders.EventCancelled:
@@ -101,6 +103,30 @@ func (w *TaskWorker) handleDownloadEvent(ctx context.Context, event downloaders.
 	case downloaders.EventBTMetaComplete:
 		w.onTorrentMetaDownloadComplete(ctx, event)
 	}
+}
+
+func (w *TaskWorker) onDownloadProgress(ctx context.Context, event downloaders.DownloaderEvent) {
+	if ctx.Err() != nil {
+		slog.DebugContext(ctx, "context cancelled, skipping progress update", slog.String("download_id", event.DownloadID), slog.String("task_id", event.TaskID))
+		return
+	}
+
+	slog.DebugContext(ctx, "Download progress", slog.String("download_id", event.DownloadID), slog.String("task_id", event.TaskID), slog.Uint64("downloaded_bytes", event.DownloadedBytes), slog.Uint64("total_bytes", event.TotalBytes), slog.Any("speed_bytes_per_sec", event.DownloadSpeed))
+
+	status, err := w.cacheService.GetStatus(ctx, event.TaskID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error getting status from cache", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
+		return
+	}
+
+	status.TaskID = event.TaskID
+	status.CompletedLengthInBytes = event.DownloadedBytes
+	status.SizeInBytes = event.TotalBytes
+	status.SpeedInBytesPerSecond = event.DownloadSpeed
+	status.TaskType = models.TaskDownloading
+
+	w.dbService.UpdateTask(ctx, status)
+	w.cacheService.SaveStatus(ctx, status)
 }
 
 func (w *TaskWorker) onTorrentMetaDownloadComplete(ctx context.Context, event downloaders.DownloaderEvent) {
@@ -200,10 +226,10 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 	status.SpeedInBytesPerSecond = 0
 	status.UploadID = uploadID
 
-	go func() {
-		w.dbService.UpdateTask(ctx, status)
-		w.cacheService.SaveStatus(ctx, status)
-	}()
+	go func(status models.Status) {
+		w.dbService.UpdateTask(ctx, &status)
+		w.cacheService.SaveStatus(ctx, &status)
+	}(*status)
 
 	if status.InitiatedByUserID == "" {
 		// fallback to fetch from DB if not present in cache status

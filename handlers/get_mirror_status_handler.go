@@ -21,6 +21,8 @@ func (h *RequestHandler) GetMirrorStatusHandler(c *gin.Context) {
 		return
 	}
 
+	slog.DebugContext(c, "Status not found in cache, checking DB", slog.String("task_id", taskID))
+
 	// Fallback to DB if not found in cache.
 	status, err = h.dbService.GetTaskStatusByID(c, taskID)
 	if err != nil {
