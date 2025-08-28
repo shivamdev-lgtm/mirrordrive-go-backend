@@ -12,15 +12,20 @@ import (
 )
 
 type Service interface {
+	// User related methods
 	UpsertUser(context.Context, *models.Auth0User) (string, error)
 	GetUserByID(context.Context, string) (*models.User, error)
 	GetUserIDByAuth0ID(ctx context.Context, auth0ID string) (string, error)
 	DeleteUserByAuth0ID(context.Context, string) error
 	GetEmailByUserID(ctx context.Context, userID string) (string, error)
+	GetEmailByAuth0ID(ctx context.Context, userID string) (string, error)
+
+	// Task related methods
 	InsertTask(ctx context.Context, status *models.Task) error
 	GetTaskStatusByID(ctx context.Context, taskID string) (*models.Status, error)
 	GetTasksByUserID(ctx context.Context, userID string) ([]*models.Status, error)
 	UpdateTask(ctx context.Context, status *models.Status) error
+	GetUploadIDByDownloadURL(ctx context.Context, url string) (string, error)
 }
 
 type MirrorService struct {
@@ -32,11 +37,12 @@ func NewMirrorService(db *sql.DB) *MirrorService {
 }
 
 var (
-	ErrUserUpsertFailed = errors.New("failed to upsert user")
-	ErrGetUserFailed    = errors.New("failed to get user by ID")
-	ErrInsertTaskFailed = errors.New("failed to insert task")
-	ErrUpdateTaskFailed = errors.New("failed to update task")
-	ErrGetTaskFailed    = errors.New("failed to get task by ID")
+	ErrUserUpsertFailed  = errors.New("failed to upsert user")
+	ErrGetUserFailed     = errors.New("failed to get user by ID")
+	ErrInsertTaskFailed  = errors.New("failed to insert task")
+	ErrUpdateTaskFailed  = errors.New("failed to update task")
+	ErrGetTaskFailed     = errors.New("failed to get task by ID")
+	ErrGetUploadIDFailed = errors.New("failed to get upload ID by download URL")
 )
 
 func (s *MirrorService) UpsertUser(ctx context.Context, user *models.Auth0User) (string, error) {
@@ -197,6 +203,23 @@ func (s *MirrorService) GetEmailByUserID(ctx context.Context, userID string) (st
 	return email, nil
 }
 
+func (s *MirrorService) GetEmailByAuth0ID(ctx context.Context, userID string) (string, error) {
+	query := `SELECT email FROM users WHERE auth0_id = $1 AND deleted <> TRUE;`
+
+	var email string
+	err := s.db.QueryRowContext(ctx, query, userID).Scan(&email)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return "", nil
+		}
+
+		slog.ErrorContext(ctx, "Error getting email by Auth0 ID", slog.Any("error", err.Error()))
+		return "", ErrGetUserFailed
+	}
+
+	return email, nil
+}
+
 func (s *MirrorService) DeleteUserByAuth0ID(ctx context.Context, userID string) error {
 	query := `UPDATE users SET deleted = TRUE WHERE auth0_id = $1;`
 	_, err := s.db.ExecContext(ctx, query, userID)
@@ -326,4 +349,22 @@ func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) e
 	}
 
 	return nil
+}
+
+func (s *MirrorService) GetUploadIDByDownloadURL(ctx context.Context, url string) (string, error) {
+	query := `
+		SELECT upload_id FROM tasks WHERE url_hash = uuid_generate_v5(uuid_ns_url(), $1) AND upload_id IS NOT NULL AND upload_id <> '' LIMIT 1;
+	`
+	var uploadID string
+	err := s.db.QueryRowContext(ctx, query, url).Scan(&uploadID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return "", nil
+		}
+
+		slog.ErrorContext(ctx, "Error getting upload ID by download URL", slog.Any("error", err.Error()))
+		return "", ErrGetUploadIDFailed
+	}
+
+	return uploadID, nil
 }

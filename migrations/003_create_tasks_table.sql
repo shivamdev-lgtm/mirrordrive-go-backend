@@ -1,3 +1,5 @@
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
 CREATE TYPE task_type_enum AS ENUM ('downloading', 'uploading', 'extracting', 'archiving','queued', 'completed', 'cancelled', 'failed' 'other');
 
 CREATE TABLE tasks (
