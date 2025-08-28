@@ -1,6 +1,8 @@
 package models
 
-import "encoding/json"
+import (
+	"strconv"
+)
 
 type TaskType string
 
@@ -25,9 +27,10 @@ var (
 type Status struct {
 	TaskID                 string   `json:"task_id,omitempty"`
 	DownloadID             string   `json:"download_id,omitempty"`
-	InitiatedByUserID      string   `json:"initiated_by_user_id,omitempty"`
-	CompletedLengthInBytes uint     `json:"completed_length_bytes,omitempty"`
-	SizeInBytes            uint     `json:"size_bytes,omitempty"`
+	UploadID               string   `json:"upload_id,omitempty"` // The google drive ID or any other upload service ID if implemented in future
+	InitiatedByUserID      string   `json:"initiated_by_user_id"`
+	CompletedLengthInBytes uint64   `json:"completed_length_bytes,omitempty"`
+	SizeInBytes            uint64   `json:"size_bytes,omitempty"`
 	SpeedInBytesPerSecond  uint     `json:"speed,omitempty"`
 	Name                   string   `json:"name,omitempty"`
 	Path                   string   `json:"-"`
@@ -39,14 +42,103 @@ type Status struct {
 }
 
 func (s Status) ToJSON() map[string]interface{} {
-	bytes, err := json.Marshal(s)
-	if err != nil {
-		return map[string]interface{}{}
+	return map[string]interface{}{
+		"task_id":                s.TaskID,
+		"download_id":            s.DownloadID,
+		"upload_id":              s.UploadID,
+		"initiated_by_user_id":   s.InitiatedByUserID,
+		"completed_length_bytes": s.CompletedLengthInBytes,
+		"size_bytes":             s.SizeInBytes,
+		"speed":                  s.SpeedInBytesPerSecond,
+		"name":                   s.Name,
+		"path":                   s.Path,
+		"is_public":              s.IsPublic,
+		"task_type":              string(s.TaskType),
+		"created_at_utc":         s.CreatedAtUTC,
+		"updated_at_utc":         s.UpdatedAtUTC,
+		"error_message":          s.ErrorMessage,
+	}
+}
+
+// Only includes non-empty fields
+func (s *Status) ToPartialJSON() map[string]interface{} {
+	data := make(map[string]interface{})
+
+	if s.TaskID != "" {
+		data["task_id"] = s.TaskID
+	}
+	if s.DownloadID != "" {
+		data["download_id"] = s.DownloadID
+	}
+	if s.UploadID != "" {
+		data["upload_id"] = s.UploadID
+	}
+	if s.InitiatedByUserID != "" {
+		data["initiated_by_user_id"] = s.InitiatedByUserID
+	}
+	if s.CompletedLengthInBytes != 0 {
+		data["completed_length_bytes"] = s.CompletedLengthInBytes
+	}
+	if s.SizeInBytes != 0 {
+		data["size_bytes"] = s.SizeInBytes
+	}
+	if s.SpeedInBytesPerSecond != 0 {
+		data["speed"] = s.SpeedInBytesPerSecond
+	}
+	if s.Name != "" {
+		data["name"] = s.Name
+	}
+	if s.Path != "" {
+		data["path"] = s.Path
+	}
+	if s.TaskType != "" {
+		data["task_type"] = string(s.TaskType)
+	}
+	if s.CreatedAtUTC != "" {
+		data["created_at_utc"] = s.CreatedAtUTC
+	}
+	if s.UpdatedAtUTC != "" {
+		data["updated_at_utc"] = s.UpdatedAtUTC
+	}
+	if s.ErrorMessage != "" {
+		data["error_message"] = s.ErrorMessage
 	}
 
-	var result map[string]interface{}
-	if err := json.Unmarshal(bytes, &result); err != nil {
-		return map[string]interface{}{}
+	data["is_public"] = s.IsPublic
+
+	return data
+}
+
+func NewStatusFromJSON(data map[string]string) (*Status, error) {
+	var status Status
+
+	status.DownloadID = data["download_id"]
+	status.UploadID = data["upload_id"]
+	status.InitiatedByUserID = data["initiated_by_user_id"]
+	status.Name = data["name"]
+	status.Path = data["path"]
+	status.TaskType = TaskType(data["task_type"])
+	status.IsPublic = data["is_public"] == "true"
+	status.CreatedAtUTC = data["created_at_utc"]
+	status.UpdatedAtUTC = data["updated_at_utc"]
+	status.ErrorMessage = data["error_message"]
+	if completedLengthInBytes, err := strconv.ParseUint(data["completed_length_bytes"], 10, 64); err != nil {
+		status.CompletedLengthInBytes = 0
+	} else {
+		status.CompletedLengthInBytes = completedLengthInBytes
 	}
-	return result
+
+	if sizeInBytes, err := strconv.ParseUint(data["size_bytes"], 10, 64); err != nil {
+		status.SizeInBytes = 0
+	} else {
+		status.SizeInBytes = sizeInBytes
+	}
+
+	if speed, err := strconv.ParseUint(data["speed"], 10, 64); err != nil {
+		status.SpeedInBytesPerSecond = 0
+	} else {
+		status.SpeedInBytesPerSecond = uint(speed)
+	}
+
+	return &status, nil
 }

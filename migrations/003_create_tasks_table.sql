@@ -4,6 +4,7 @@ CREATE TABLE tasks (
     task_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     url VARCHAR NOT NULL,
     download_id VARCHAR(100),
+    upload_id VARCHAR(100),
     initiated_by_user_id VARCHAR(100) REFERENCES users(user_id) NOT NULL,
     size_in_bytes BIGINT,
     name TEXT,

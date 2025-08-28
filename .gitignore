@@ -24,3 +24,5 @@ node_modules/
 coverage.out
 bin/
 downloads/
+credentials.json
+token.json

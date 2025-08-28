@@ -50,6 +50,15 @@ func NewRoutes(requestHandler *handlers.RequestHandler) Routes {
 		},
 
 		Route{
+			Name:           "Share Upload to User",
+			Method:         http.MethodPost,
+			Pattern:        "/mirror/:task_id/share",
+			ProtectedRoute: true,
+			IsBlacklisted:  false,
+			HandlerFunc:    requestHandler.ShareUploadToUser,
+		},
+
+		Route{
 			Name:           "Webhook: Auth0 User Created or Updated",
 			Method:         http.MethodPost,
 			Pattern:        "/auth0/users",

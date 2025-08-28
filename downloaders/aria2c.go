@@ -106,8 +106,8 @@ func (a *Aria2cDownloader) GetStatus(ctx context.Context, downloadID string) (*m
 
 	return &models.Status{
 		DownloadID:             status.GID,
-		CompletedLengthInBytes: status.CompletedLength,
-		SizeInBytes:            status.TotalLength,
+		CompletedLengthInBytes: uint64(status.CompletedLength),
+		SizeInBytes:            uint64(status.TotalLength),
 		SpeedInBytesPerSecond:  status.DownloadSpeed,
 		Name:                   path.Base(status.Files[0].Path),
 		Path:                   status.Dir,

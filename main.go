@@ -25,8 +25,12 @@ import (
 	"github.com/shivamdev-lgtm/go-mirror/models"
 	"github.com/shivamdev-lgtm/go-mirror/router"
 	"github.com/shivamdev-lgtm/go-mirror/services"
+	"github.com/shivamdev-lgtm/go-mirror/uploaders"
 	"github.com/shivamdev-lgtm/go-mirror/worker"
 	"github.com/siku2/arigo"
+
+	"google.golang.org/api/drive/v3"
+	"google.golang.org/api/option"
 )
 
 var (
@@ -47,6 +51,7 @@ func main() {
 	port := os.Getenv("PORT")
 	auth0WebhookToken := os.Getenv("AUTH0_SECRET_TOKEN")
 	rootDownloadDir := os.Getenv("DOWNLOAD_DIR")
+	rootDriveFolderID := os.Getenv("GOOGLE_DRIVE_ROOT_FOLDER_ID")
 
 	// Register custom validation
 	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
@@ -96,6 +101,14 @@ func main() {
 	defer db.Close()
 	dbSerivce := services.NewMirrorService(db)
 
+	gdriveClient, err := drive.NewService(ctx, option.WithCredentialsFile("credentials.json"))
+	if err != nil {
+		slog.ErrorContext(ctx, "Unable to retrieve Drive client", slog.Any("error", err.Error()))
+		return
+	}
+
+	uploader := uploaders.NewGoogleDriveUploader(gdriveClient, rootDriveFolderID)
+
 	// Start workers
 	var wg sync.WaitGroup
 	channel := make(chan struct{}, workerCount)
@@ -105,7 +118,7 @@ func main() {
 
 		go func(consumerID string) {
 			defer wg.Done()
-			w := worker.NewTaskWorker(cacheService, dbSerivce, &aria2Downloader, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
+			w := worker.NewTaskWorker(cacheService, dbSerivce, &aria2Downloader, &uploader, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
 			w.Start(ctx)
 		}(consumerID)
 	}
@@ -113,7 +126,7 @@ func main() {
 	server := gin.Default()
 	api := server.Group("/api")
 
-	requestHandler := handlers.NewRequestHandler(cacheService, &aria2Downloader, dbSerivce, auth0WebhookToken)
+	requestHandler := handlers.NewRequestHandler(cacheService, &aria2Downloader, &uploader, dbSerivce, auth0WebhookToken)
 	r := router.NewRoutes(requestHandler)
 	router.AttachRoutes(api, r, middleware.CheckJWT(ctx, issuer, audience))
 

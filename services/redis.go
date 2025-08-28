@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"time"
@@ -70,23 +69,22 @@ func (r *RedisCacheService) Delete(ctx context.Context, key string) error {
 }
 
 func (r *RedisCacheService) SaveStatus(ctx context.Context, status *models.Status) error {
-	data, err := json.Marshal(status)
-	if err != nil {
-		slog.ErrorContext(ctx, "Error marshaling status", slog.Any("error", err.Error()))
-		return ErrSaveStatusCacheFailed
-	}
-
-	err = r.client.Set(ctx, "status:"+status.TaskID, data, 24*time.Hour).Err() // expire tasks in 1 day
+	err := r.client.HSet(ctx, "status:"+status.TaskID, status.ToPartialJSON()).Err() // expire tasks in 1 day
 	if err != nil {
 		slog.ErrorContext(ctx, "Error saving status to redis", slog.Any("error", err.Error()))
 		return ErrSaveStatusCacheFailed
+	}
+
+	if err = r.client.Expire(ctx, "status:"+status.TaskID, 24*time.Hour).Err(); err != nil {
+		// no need to return an error as this will be done multiple times, so further attempts will reset the expiry
+		slog.ErrorContext(ctx, "Error setting expiry for status in redis", slog.Any("error", err.Error()))
 	}
 
 	return nil
 }
 
 func (r *RedisCacheService) GetStatus(ctx context.Context, taskID string) (*models.Status, error) {
-	result, err := r.client.Get(ctx, "status:"+taskID).Bytes()
+	result, err := r.client.HGetAll(ctx, "status:"+taskID).Result()
 	if err != nil {
 		slog.ErrorContext(ctx, "Error getting status from redis", slog.Any("error", err.Error()))
 		return nil, ErrGetStatusCacheFailed
@@ -96,13 +94,13 @@ func (r *RedisCacheService) GetStatus(ctx context.Context, taskID string) (*mode
 		return nil, nil
 	}
 
-	status := models.Status{}
-	if err := json.Unmarshal(result, &status); err != nil {
+	status, err := models.NewStatusFromJSON(result)
+	if err != nil {
 		slog.ErrorContext(ctx, "Error unmarshaling status", slog.Any("error", err.Error()))
 		return nil, ErrGetStatusCacheFailed
 	}
 
-	return &status, nil
+	return status, nil
 }
 
 func (r *RedisCacheService) EnqueueTask(ctx context.Context, task models.Task) error {

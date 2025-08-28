@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"log/slog"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 )
@@ -10,13 +11,31 @@ func (h *RequestHandler) GetMirrorStatusHandler(c *gin.Context) {
 	// Fetch ID from the URL parameter
 	taskID := c.Param("task_id")
 
-	slog.Info("Fetching status for task", slog.String("task_id", taskID))
-
-	status, err := h.aria2Downloader.GetStatus(c, taskID)
+	status, err := h.cacheService.GetStatus(c, taskID)
 	if err != nil {
-		c.JSON(500, gin.H{"error": "Failed to get status"})
+		slog.ErrorContext(c, "Error fetching status", slog.String("task_id", taskID), slog.String("error", err.Error()))
+	}
+
+	if status != nil {
+		c.JSON(http.StatusOK, status)
 		return
 	}
 
-	c.JSON(200, status)
+	// Fallback to DB if not found in cache.
+	status, err = h.dbService.GetTaskStatusByID(c, taskID)
+	if err != nil {
+		slog.ErrorContext(c, "Error fetching status from DB", slog.String("task_id", taskID), slog.String("error", err.Error()))
+
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if status == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Status not found"})
+		return
+	}
+
+	go h.cacheService.SaveStatus(c, status) // Cache it for future requests
+
+	c.JSON(http.StatusOK, status)
 }

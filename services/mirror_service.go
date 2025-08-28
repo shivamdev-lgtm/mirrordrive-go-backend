@@ -16,6 +16,7 @@ type Service interface {
 	GetUserByID(context.Context, string) (*models.User, error)
 	GetUserIDByAuth0ID(ctx context.Context, auth0ID string) (string, error)
 	DeleteUserByAuth0ID(context.Context, string) error
+	GetEmailByUserID(ctx context.Context, userID string) (string, error)
 	InsertTask(ctx context.Context, status *models.Task) error
 	GetTaskStatusByID(ctx context.Context, taskID string) (*models.Status, error)
 	GetTasksByUserID(ctx context.Context, userID string) ([]*models.Status, error)
@@ -179,6 +180,23 @@ func (s *MirrorService) GetUserIDByAuth0ID(ctx context.Context, auth0ID string) 
 	return id, nil
 }
 
+func (s *MirrorService) GetEmailByUserID(ctx context.Context, userID string) (string, error) {
+	query := `SELECT email FROM users WHERE user_id = $1 AND deleted <> TRUE;`
+
+	var email string
+	err := s.db.QueryRowContext(ctx, query, userID).Scan(&email)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return "", nil
+		}
+
+		slog.ErrorContext(ctx, "Error getting email by user ID", slog.Any("error", err.Error()))
+		return "", ErrGetUserFailed
+	}
+
+	return email, nil
+}
+
 func (s *MirrorService) DeleteUserByAuth0ID(ctx context.Context, userID string) error {
 	query := `UPDATE users SET deleted = TRUE WHERE auth0_id = $1;`
 	_, err := s.db.ExecContext(ctx, query, userID)
@@ -204,18 +222,30 @@ func (s *MirrorService) InsertTask(ctx context.Context, task *models.Task) error
 
 func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*models.Status, error) {
 	query := `
-		SELECT task_id, download_id, initiated_by_user_id,
-		       name, path, task_type, is_public, size_in_bytes,
-		       created_at_utc, updated_at_utc
-		FROM tasks
-		WHERE task_id = $1;
+		SELECT 
+			task_id,
+			COALESCE(download_id, '') AS download_id,
+			COALESCE(upload_id, '') AS upload_id,
+			initiated_by_user_id,
+			COALESCE(name, '') AS name,
+			COALESCE(path, '') AS path,
+			task_type,
+			is_public,
+			COALESCE(size_in_bytes, 0) AS size_in_bytes,
+			created_at_utc,
+			COALESCE(updated_at_utc, created_at_utc) AS updated_at_utc
+		FROM 
+			tasks
+		WHERE
+			task_id = $1;
 	`
 
 	row := s.db.QueryRowContext(ctx, query, taskID)
 	var status models.Status
 	err := row.Scan(
-		&status.TaskID, &status.DownloadID, &status.InitiatedByUserID,
+		&status.TaskID, &status.DownloadID, &status.UploadID, &status.InitiatedByUserID,
 		&status.Name, &status.Path, &status.TaskType, &status.IsPublic,
+		&status.SizeInBytes,
 		&status.CreatedAtUTC, &status.UpdatedAtUTC,
 	)
 	if err != nil {
@@ -232,7 +262,7 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string) ([]*models.Status, error) {
 	query := `
 		SELECT task_id, download_id, initiated_by_user_id,
-		       name, path, task_type, is_public,
+		       name, path, task_type, is_public, size_in_bytes,
 		       created_at_utc, updated_at_utc
 		FROM tasks
 		WHERE initiated_by_user_id = $1;
@@ -251,6 +281,7 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string) ([]
 		err := rows.Scan(
 			&s.TaskID, &s.DownloadID, &s.InitiatedByUserID,
 			&s.Name, &s.Path, &s.TaskType, &s.IsPublic,
+			&s.SizeInBytes,
 			&s.CreatedAtUTC, &s.UpdatedAtUTC,
 		)
 		if err != nil {
@@ -269,14 +300,15 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string) ([]
 func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) error {
 	query := `
 		UPDATE tasks SET
-			download_id = $1,
-			name = $2,
-			path = $3,
+			download_id = CASE WHEN $1 <> '' THEN $1 ELSE download_id END,
+			name = CASE WHEN $2 <> '' THEN $2 ELSE name END,
+    		path = CASE WHEN $3 <> '' THEN $3 ELSE path END,
 			task_type = $4,
 			size_in_bytes = $5,
 			error_message = $6,
+			upload_id = $7,
 			updated_at_utc = NOW()
-		WHERE task_id = $7;
+		WHERE task_id = $8;
 	`
 
 	if _, err := s.db.ExecContext(ctx, query,
@@ -286,6 +318,7 @@ func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) e
 		status.TaskType,
 		status.SizeInBytes,
 		status.ErrorMessage,
+		status.UploadID,
 		status.TaskID,
 	); err != nil {
 		slog.ErrorContext(ctx, "Error updating task", slog.Any("error", err.Error()))

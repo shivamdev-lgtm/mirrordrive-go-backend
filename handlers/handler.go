@@ -8,19 +8,22 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
 	"github.com/shivamdev-lgtm/go-mirror/services"
+	"github.com/shivamdev-lgtm/go-mirror/uploaders"
 )
 
 type RequestHandler struct {
 	cacheService      services.CacheService
 	aria2Downloader   downloaders.Downloader
+	uploader          uploaders.Uploader
 	dbService         services.Service
 	auth0WebhookToken string
 }
 
-func NewRequestHandler(cacheService services.CacheService, aria2Downloader downloaders.Downloader, dbService services.Service, auth0WebhookToken string) *RequestHandler {
+func NewRequestHandler(cacheService services.CacheService, aria2Downloader downloaders.Downloader, uploader uploaders.Uploader, dbService services.Service, auth0WebhookToken string) *RequestHandler {
 	return &RequestHandler{
 		cacheService:      cacheService,
 		aria2Downloader:   aria2Downloader,
+		uploader:          uploader,
 		dbService:         dbService,
 		auth0WebhookToken: auth0WebhookToken,
 	}
