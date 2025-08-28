@@ -18,28 +18,28 @@ type Worker interface {
 }
 
 type TaskWorker struct {
-	cacheService    services.CacheService
-	dbService       services.Service
-	aria2Downloader downloaders.Downloader
-	uploader        uploaders.Uploader
-	pollInterval    time.Duration
-	context         context.Context
-	workerID        string
-	consumerID      string
-	channel         chan struct{}
+	cacheService services.CacheService
+	dbService    services.Service
+	downloader   downloaders.Downloader
+	uploader     uploaders.Uploader
+	pollInterval time.Duration
+	context      context.Context
+	workerID     string
+	consumerID   string
+	channel      chan struct{}
 }
 
 func NewTaskWorker(cacheService services.CacheService, dbService services.Service, downloader downloaders.Downloader, uploader uploaders.Uploader, pollInterval time.Duration, workerID string, consumerID string, context context.Context, channel chan struct{}) *TaskWorker {
 	return &TaskWorker{
-		cacheService:    cacheService,
-		dbService:       dbService,
-		aria2Downloader: downloader,
-		uploader:        uploader,
-		pollInterval:    pollInterval,
-		context:         context,
-		workerID:        workerID,
-		consumerID:      consumerID,
-		channel:         channel,
+		cacheService: cacheService,
+		dbService:    dbService,
+		downloader:   downloader,
+		uploader:     uploader,
+		pollInterval: pollInterval,
+		context:      context,
+		workerID:     workerID,
+		consumerID:   consumerID,
+		channel:      channel,
 	}
 }
 
@@ -66,12 +66,13 @@ func (w *TaskWorker) Start(ctx context.Context) {
 					<-w.channel
 					continue
 				} else {
-					// Update cache with DB status to ensure consistency
 					if err := w.cacheService.SaveStatus(ctx, status); err != nil {
 						slog.ErrorContext(ctx, "Error saving task status to cache", slog.Any("error", err.Error()), slog.String("task_id", task.ID))
 					}
 				}
-				if _, err := w.aria2Downloader.StartDownload(ctx, task.URL, task.ID, w.onDownloadComplete, w.onDownloadCancelled, w.onDownloadError, w.onDownloadStarted); err != nil {
+
+				_, err = w.downloader.StartDownload(ctx, task.URL, task.ID, w.handleDownloadEvent)
+				if err != nil {
 					<-w.channel
 					slog.ErrorContext(ctx, "Failed to start download", slog.Any("error", err.Error()))
 					continue
@@ -87,125 +88,137 @@ func (w *TaskWorker) Start(ctx context.Context) {
 	}
 }
 
-func (w *TaskWorker) onDownloadComplete(context context.Context, downloadID, taskID, filePath string) {
-	slog.InfoContext(context, "Download completed", slog.String("download_id", downloadID), slog.String("task_id", taskID), slog.String("file_path", filePath))
-	<-w.channel
-
-	if status, err := w.aria2Downloader.GetStatus(context, downloadID); err != nil {
-		slog.ErrorContext(context, "Error getting download status", slog.Any("error", err.Error()), slog.String("download_id", downloadID))
-	} else {
-		status.TaskID = taskID
-		slog.InfoContext(context, "Download completed", slog.String("download_id", downloadID), slog.String("task_id", taskID))
-		w.dbService.UpdateTask(context, status)
-		w.cacheService.SaveStatus(context, status)
-
-		// Start upload in a separate goroutine to avoid blocking aria2c callbacks
-		go func() {
-			last_updated_time := time.Now()
-			last_uploaded_bytes := int64(0)
-
-			defer os.RemoveAll(filePath)
-			uploadID, _, err := w.uploader.Upload(context, filePath, int64(status.SizeInBytes), func(uploaded_bytes, percentage int64) {
-				slog.InfoContext(context, "Upload progress", slog.String("task_id", taskID), slog.Int64("uploaded_bytes", uploaded_bytes), slog.Int64("percentage", percentage))
-
-				status.CompletedLengthInBytes = uint64(uploaded_bytes)
-				status.UpdatedAtUTC = time.Now().UTC().Format(time.RFC3339)
-				status.TaskType = models.TaskUploading
-
-				// Update speed
-				status.SpeedInBytesPerSecond = uint(uploaded_bytes-last_uploaded_bytes) / (uint(time.Since(last_updated_time).Seconds()) + 1)
-
-				last_updated_time = time.Now()
-				last_uploaded_bytes = uploaded_bytes
-
-				w.cacheService.SaveStatus(context, status)
-			})
-			if err != nil {
-				slog.ErrorContext(context, "Error uploading file", slog.Any("error", err.Error()), slog.String("file_path", filePath))
-				status.TaskType = models.TaskFailed
-				status.ErrorMessage = err.Error()
-				status.SpeedInBytesPerSecond = 0
-				w.dbService.UpdateTask(context, status)
-				w.cacheService.SaveStatus(context, status)
-				return
-			}
-
-			slog.InfoContext(context, "Upload completed", slog.String("upload_id", uploadID), slog.String("task_id", taskID), slog.String("file_path", filePath))
-
-			status.TaskType = models.TaskCompleted
-			status.SpeedInBytesPerSecond = 0
-			status.UploadID = uploadID
-			w.dbService.UpdateTask(context, status)
-			w.cacheService.SaveStatus(context, status)
-
-			if status.InitiatedByUserID == "" {
-				// fallback to fetch from DB if not present in cache status
-				status, err = w.dbService.GetTaskStatusByID(context, taskID)
-				if err != nil {
-					slog.ErrorContext(context, "Error fetching task status from DB", slog.Any("error", err.Error()), slog.String("task_id", taskID))
-					return
-				}
-			}
-
-			userEmail, err := w.dbService.GetEmailByUserID(context, status.InitiatedByUserID)
-			if err != nil || userEmail == "" {
-				slog.ErrorContext(context, "Error fetching user email", slog.Any("error", err.Error()), slog.String("user_id", status.InitiatedByUserID))
-			} else {
-				if err := w.uploader.MakeAccesibleToUser(context, uploadID, userEmail); err != nil {
-					slog.ErrorContext(context, "Error making file accessible to user", slog.Any("error", err.Error()), slog.String("upload_id", uploadID), slog.String("user_email", userEmail))
-				}
-			}
-		}()
+func (w *TaskWorker) handleDownloadEvent(ctx context.Context, event downloaders.DownloaderEvent) {
+	switch event.Type {
+	case downloaders.EventStart:
+		w.onDownloadStarted(ctx, event)
+	case downloaders.EventComplete:
+		w.onDownloadComplete(ctx, event)
+	case downloaders.EventCancelled:
+		w.onDownloadCancelled(ctx, event)
+	case downloaders.EventError:
+		w.onDownloadError(ctx, event)
+	case downloaders.EventBTMetaComplete:
+		w.onTorrentMetaDownloadComplete(ctx, event)
 	}
 }
 
-func (w *TaskWorker) onDownloadCancelled(context context.Context, downloadID, taskID, filePath string) {
-	slog.InfoContext(context, "Download cancelled", slog.String("download_id", downloadID), slog.String("task_id", taskID), slog.String("file_path", filePath))
+func (w *TaskWorker) onTorrentMetaDownloadComplete(ctx context.Context, event downloaders.DownloaderEvent) {
+	slog.InfoContext(ctx, "Torrent metadata download completed", slog.String("new download_id", event.DownloadID), slog.String("task_id", event.TaskID))
 
-	if status, err := w.aria2Downloader.GetStatus(context, downloadID); err != nil {
-		slog.ErrorContext(context, "Error getting download status", slog.Any("error", err.Error()), slog.String("download_id", downloadID))
+	// Here, we changed the download_id to the new one which will download the actual files
+	// So, we need to update the status in DB and cache with the new download_id
+	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err != nil {
+		slog.ErrorContext(ctx, "Error getting download status", slog.Any("error", err.Error()), slog.String("download_id", event.DownloadID))
+		return
 	} else {
-		status.TaskID = taskID
-		slog.InfoContext(context, "Download completed", slog.String("download_id", downloadID), slog.String("task_id", taskID))
-		w.dbService.UpdateTask(context, status)
-		w.cacheService.SaveStatus(context, status)
+		status.TaskID = event.TaskID
+		w.dbService.UpdateTask(ctx, status)
+		w.cacheService.SaveStatus(ctx, status)
+	}
+}
+
+func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.DownloaderEvent) {
+	slog.InfoContext(ctx, "Download completed", slog.String("download_id", event.DownloadID), slog.String("task_id", event.TaskID), slog.String("file_path", event.FilePath))
+	<-w.channel
+
+	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err != nil {
+		slog.ErrorContext(ctx, "Error getting download status", slog.Any("error", err.Error()), slog.String("download_id", event.DownloadID))
+		return
+	} else {
+		status.TaskID = event.TaskID
+		w.dbService.UpdateTask(ctx, status)
+		w.cacheService.SaveStatus(ctx, status)
+
+		// Upload in background
+		go w.startUpload(ctx, status, event.FilePath)
+	}
+}
+
+func (w *TaskWorker) onDownloadCancelled(ctx context.Context, event downloaders.DownloaderEvent) {
+	slog.InfoContext(ctx, "Download cancelled", slog.String("download_id", event.DownloadID), slog.String("task_id", event.TaskID))
+
+	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err == nil {
+		status.TaskID = event.TaskID
+		w.dbService.UpdateTask(ctx, status)
+		w.cacheService.SaveStatus(ctx, status)
 	}
 
-	if err := os.Remove(filePath); err != nil {
-		slog.ErrorContext(context, "Error removing file after cancellation", slog.Any("error", err.Error()), slog.String("file_path", filePath))
-	}
-
+	_ = os.Remove(event.FilePath)
 	<-w.channel
 }
 
-func (w *TaskWorker) onDownloadStarted(context context.Context, downloadID, taskID, filePath string) {
-	// Wait for 5 seconds to allow aria2 to initialize the download properly
+func (w *TaskWorker) onDownloadStarted(ctx context.Context, event downloaders.DownloaderEvent) {
 	<-time.After(3 * time.Second)
-
-	if status, err := w.aria2Downloader.GetStatus(context, downloadID); err != nil {
-		slog.ErrorContext(context, "Error getting download status", slog.Any("error", err.Error()), slog.String("download_id", downloadID))
-	} else {
-		status.TaskID = taskID
-		status.DownloadID = downloadID
-		slog.InfoContext(context, "Download started", slog.String("download_id", downloadID), slog.String("task_id", taskID), slog.String("file_path", filePath), slog.String("message", status.ErrorMessage))
-		w.dbService.UpdateTask(context, status)
-		w.cacheService.SaveStatus(context, status)
+	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err == nil {
+		status.TaskID = event.TaskID
+		w.dbService.UpdateTask(ctx, status)
+		w.cacheService.SaveStatus(ctx, status)
 	}
 }
 
-func (w *TaskWorker) onDownloadError(context context.Context, downloadID, taskID, filePath string) {
-	if status, err := w.aria2Downloader.GetStatus(context, downloadID); err != nil {
-		slog.ErrorContext(context, "Error getting download status", slog.Any("error", err.Error()), slog.String("download_id", downloadID))
-	} else {
-		status.TaskID = taskID
-		slog.InfoContext(context, "Download error", slog.String("download_id", downloadID), slog.String("task_id", taskID), slog.String("file_path", filePath), slog.String("message", status.ErrorMessage))
-		w.dbService.UpdateTask(context, status)
-		w.cacheService.SaveStatus(context, status)
+func (w *TaskWorker) onDownloadError(ctx context.Context, event downloaders.DownloaderEvent) {
+	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err == nil {
+		status.TaskID = event.TaskID
+		w.dbService.UpdateTask(ctx, status)
+		w.cacheService.SaveStatus(ctx, status)
 	}
-
-	if err := os.Remove(filePath); err != nil {
-		slog.ErrorContext(context, "Error removing file after download error", slog.Any("error", err.Error()), slog.String("file_path", filePath))
-	}
-
+	_ = os.Remove(event.FilePath)
 	<-w.channel
+}
+
+func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, filePath string) {
+	slog.InfoContext(ctx, "Starting upload", slog.String("file_path", filePath), slog.String("task_id", status.TaskID))
+
+	lastUpdated := time.Now()
+	lastUploaded := int64(0)
+	defer os.RemoveAll(filePath)
+
+	uploadID, _, err := w.uploader.Upload(ctx, filePath, int64(status.SizeInBytes), func(uploadedBytes, percentage int64) {
+		status.CompletedLengthInBytes = uint64(uploadedBytes)
+		status.TaskType = models.TaskUploading
+		status.SpeedInBytesPerSecond = uint(uploadedBytes-lastUploaded) / (uint(time.Since(lastUpdated).Seconds()) + 1)
+
+		lastUpdated = time.Now()
+		lastUploaded = uploadedBytes
+
+		w.cacheService.SaveStatus(ctx, status)
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "Error uploading file", slog.String("file_path", filePath), slog.String("task_id", status.TaskID), slog.Any("error", err))
+		status.TaskType = models.TaskFailed
+		status.ErrorMessage = err.Error()
+		status.SpeedInBytesPerSecond = 0
+		w.dbService.UpdateTask(ctx, status)
+		w.cacheService.SaveStatus(ctx, status)
+		return
+	}
+
+	slog.InfoContext(ctx, "Upload completed", slog.String("file_path", filePath), slog.String("task_id", status.TaskID), slog.String("upload_id", uploadID), slog.Any("error", err))
+
+	status.TaskType = models.TaskCompleted
+	status.SpeedInBytesPerSecond = 0
+	status.UploadID = uploadID
+
+	go func() {
+		w.dbService.UpdateTask(ctx, status)
+		w.cacheService.SaveStatus(ctx, status)
+	}()
+
+	if status.InitiatedByUserID == "" {
+		// fallback to fetch from DB if not present in cache status
+		status, err = w.dbService.GetTaskStatusByID(ctx, status.TaskID)
+		if err != nil {
+			slog.ErrorContext(ctx, "Error fetching task status from DB", slog.Any("error", err.Error()), slog.String("task_id", status.TaskID))
+			return
+		}
+	}
+
+	userEmail, err := w.dbService.GetEmailByUserID(ctx, status.InitiatedByUserID)
+	if err == nil && userEmail != "" {
+		_ = w.uploader.MakeAccesibleToUser(ctx, uploadID, userEmail)
+		return
+	}
+
+	slog.WarnContext(ctx, "Could not fetch user email to make the upload accessible", slog.String("user_id", status.InitiatedByUserID), slog.Any("error", err))
 }

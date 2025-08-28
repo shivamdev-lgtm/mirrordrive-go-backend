@@ -70,7 +70,8 @@ func main() {
 		return
 	}
 
-	// defer aria2cClient.Close()
+	defer aria2cClient.ForcePauseAll()
+	defer aria2cClient.Close()
 
 	aria2Downloader := downloaders.NewAria2cDownloader(aria2cClient, rootDownloadDir)
 

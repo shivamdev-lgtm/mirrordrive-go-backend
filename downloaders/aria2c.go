@@ -19,7 +19,7 @@ func NewAria2cDownloader(client *arigo.Client, rootDir string) Aria2cDownloader 
 	return Aria2cDownloader{client: client, rootDir: rootDir}
 }
 
-func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string, onComplete, onCancelled, onError, onStart DownloaderEventFunc) (string, error) {
+func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) {
 	downloadDir := path.Join(a.rootDir, "downloads", taskID)
 	if err := os.MkdirAll(downloadDir, os.ModePerm); err != nil {
 		slog.ErrorContext(ctx, "Error creating download directory", slog.Any("error", err.Error()))
@@ -35,29 +35,64 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string
 		return "", err
 	}
 
+	// Subscribe to events
 	a.client.Subscribe(arigo.ErrorEvent, func(event *arigo.DownloadEvent) {
 		if event.GID != gid.GID {
 			return
 		}
-
-		slog.ErrorContext(ctx, "Download error", slog.String("gid", event.GID), slog.String("message", "Download failed"))
-		onError(ctx, event.GID, taskID, downloadDir)
+		handler(ctx, DownloaderEvent{Type: EventError, DownloadID: event.GID, TaskID: taskID, FilePath: downloadDir})
 	})
 
 	a.client.Subscribe(arigo.StartEvent, func(event *arigo.DownloadEvent) {
 		if event.GID != gid.GID {
 			return
 		}
-
-		onStart(ctx, event.GID, taskID, downloadDir)
+		handler(ctx, DownloaderEvent{Type: EventStart, DownloadID: event.GID, TaskID: taskID, FilePath: downloadDir})
 	})
 
+	// Map to track parent-child relations
+	followedByMap := make(map[string]string) // childGID -> parentTaskID
+
 	a.client.Subscribe(arigo.CompleteEvent, func(event *arigo.DownloadEvent) {
-		if event.GID != gid.GID {
+		status, err := a.client.TellStatus(event.GID)
+		if err != nil {
+			slog.ErrorContext(ctx, "Failed fetching status", slog.Any("error", err))
 			return
 		}
 
-		onComplete(ctx, event.GID, taskID, downloadDir)
+		// Case 1: Parent BT metadata is complete -> new child GIDs spawned
+		if len(status.FollowedBy) > 0 {
+			for _, child := range status.FollowedBy {
+				followedByMap[child] = taskID
+				handler(ctx, DownloaderEvent{
+					Type:       EventBTMetaComplete,
+					DownloadID: child,
+					TaskID:     taskID,
+					FilePath:   downloadDir,
+				})
+			}
+			return
+		}
+
+		// Case 2: Normal completion (could be parent without FollowedBy or a child)
+		parentTaskID, ok := followedByMap[event.GID]
+		if ok {
+			// Child completion
+			handler(ctx, DownloaderEvent{
+				Type:       EventComplete,
+				DownloadID: event.GID,
+				TaskID:     parentTaskID,
+				FilePath:   downloadDir,
+			})
+		} else if event.GID == gid.GID {
+			// Parent completion (non-BT download)
+			handler(ctx, DownloaderEvent{
+				Type:       EventComplete,
+				DownloadID: event.GID,
+				TaskID:     taskID,
+				FilePath:   downloadDir,
+			})
+		}
 	})
 
 	a.client.Subscribe(arigo.StopEvent, func(event *arigo.DownloadEvent) {
@@ -65,11 +100,10 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string
 			return
 		}
 
-		onCancelled(ctx, event.GID, taskID, downloadDir)
+		handler(ctx, DownloaderEvent{Type: EventCancelled, DownloadID: event.GID, TaskID: taskID, FilePath: downloadDir})
 	})
 
 	slog.InfoContext(ctx, "Download started", slog.String("gid", gid.String()), slog.String("url", url))
-
 	return gid.GID, nil
 }
 
@@ -104,12 +138,22 @@ func (a *Aria2cDownloader) GetStatus(ctx context.Context, downloadID string) (*m
 		return nil, err
 	}
 
+	var name string
+	if status.BitTorrent.Info.Name != "" {
+		name = status.BitTorrent.Info.Name
+	} else if len(status.Files) > 0 {
+		name = path.Base(status.Files[0].Path)
+	} else {
+		// This should ideally never happen, but just in case
+		name = "unknown"
+	}
+
 	return &models.Status{
 		DownloadID:             status.GID,
 		CompletedLengthInBytes: uint64(status.CompletedLength),
 		SizeInBytes:            uint64(status.TotalLength),
 		SpeedInBytesPerSecond:  status.DownloadSpeed,
-		Name:                   path.Base(status.Files[0].Path),
+		Name:                   name,
 		Path:                   status.Dir,
 		TaskType:               models.TaskDownloading,
 		ErrorMessage:           status.ErrorMessage,

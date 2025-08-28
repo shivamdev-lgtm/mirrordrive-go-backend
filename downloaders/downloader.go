@@ -6,12 +6,31 @@ import (
 	"github.com/shivamdev-lgtm/go-mirror/models"
 )
 
-type DownloaderEventFunc func(ctx context.Context, downloadID, taskID, filePath string)
+// Event types
+const (
+	EventStart          = "start"
+	EventComplete       = "complete"
+	EventCancelled      = "cancelled"
+	EventError          = "error"
+	EventBTMetaComplete = "bt_meta_complete"
+)
+
+// DownloaderEvent represents a generic download-related event
+type DownloaderEvent struct {
+	Type       string
+	DownloadID string
+	TaskID     string
+	FilePath   string
+	Error      string
+}
+
+// Handler function for any event
+type DownloaderEventHandler func(ctx context.Context, event DownloaderEvent)
 
 type Downloader interface {
-	StartDownload(ctx context.Context, url, taskID string, onComplete, onCancelled, onError, onStart DownloaderEventFunc) (string, error)
-	PauseDownload(c context.Context, downloadID string) error
-	ResumeDownload(c context.Context, downloadID string) error
-	CancelDownload(c context.Context, downloadID string) error
-	GetStatus(c context.Context, downloadID string) (*models.Status, error)
+	StartDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error)
+	PauseDownload(ctx context.Context, downloadID string) error
+	ResumeDownload(ctx context.Context, downloadID string) error
+	CancelDownload(ctx context.Context, downloadID string) error
+	GetStatus(ctx context.Context, downloadID string) (*models.Status, error)
 }
