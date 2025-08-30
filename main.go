@@ -61,11 +61,7 @@ func main() {
 	auth0WebhookToken := os.Getenv("AUTH0_SECRET_TOKEN")
 	rootDownloadDir := os.Getenv("DOWNLOAD_DIR")
 	rootDriveFolderID := os.Getenv("GOOGLE_DRIVE_ROOT_FOLDER_ID")
-
-	// Register custom validation
-	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
-		v.RegisterValidation("link", models.LinkValidator)
-	}
+	models.InitValidations()
 
 	workerCount, err := strconv.ParseUint(os.Getenv("WORKER_COUNT"), 10, 32)
 	if err != nil {
