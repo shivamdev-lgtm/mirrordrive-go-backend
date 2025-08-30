@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 
 	jwtmiddleware "github.com/auth0/go-jwt-middleware/v2"
@@ -40,4 +42,20 @@ func (h *RequestHandler) getAuthenticatedUserID(ctx *gin.Context) (string, error
 	}
 
 	return claims.RegisteredClaims.Subject, nil
+}
+
+func (h *RequestHandler) startSSEConnection(c *gin.Context) {
+	// Set headers for SSE
+	c.Writer.Header().Set("Content-Type", "text/event-stream")
+	c.Writer.Header().Set("Cache-Control", "no-cache")
+	c.Writer.Header().Set("Connection", "keep-alive")
+	c.Writer.Flush()
+}
+
+// SSE-friendly writer wrapper
+func (h *RequestHandler) sseWrite(c *gin.Context, event string, data interface{}) {
+	dataBytes, _ := json.Marshal(data)
+	fmt.Fprintf(c.Writer, "event: %s\n", event)
+	fmt.Fprintf(c.Writer, "data: %s\n\n", dataBytes)
+	c.Writer.Flush()
 }
