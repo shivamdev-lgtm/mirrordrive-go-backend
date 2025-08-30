@@ -4,41 +4,42 @@ import (
 	"strconv"
 )
 
-type TaskType string
+type TaskStatus string
 
 var (
-	TaskDownloading TaskType = "downloading"
-	TaskUploading   TaskType = "uploading"
-	TaskExtracting  TaskType = "extracting"
-	TaskArchiving   TaskType = "archiving"
-	TaskQueued      TaskType = "queued"
-	TaskCompleted   TaskType = "completed"
-	TaskCancelled   TaskType = "cancelled"
-	TaskFailed      TaskType = "failed"
-	TaskOther       TaskType = "other"
+	TaskDownloading TaskStatus = "downloading"
+	TaskUploading   TaskStatus = "uploading"
+	TaskExtracting  TaskStatus = "extracting"
+	TaskArchiving   TaskStatus = "archiving"
+	TaskQueued      TaskStatus = "queued"
+	TaskCompleted   TaskStatus = "completed"
+	TaskCancelled   TaskStatus = "cancelled"
+	TaskFailed      TaskStatus = "failed"
+	TaskOther       TaskStatus = "other"
 )
 
 type Stream string
 
 var (
-	TaskStream Stream = "mirror_stream"
+	TaskStream          Stream = "mirror_stream"
+	SecondaryTaskStream Stream = "secondary_stream" // small tasks like metadata fetching
 )
 
 type Status struct {
-	TaskID                 string   `json:"task_id,omitempty"`
-	DownloadID             string   `json:"download_id,omitempty"`
-	UploadID               string   `json:"upload_id,omitempty"` // The google drive ID or any other upload service ID if implemented in future
-	InitiatedByUserID      string   `json:"initiated_by_user_id"`
-	CompletedLengthInBytes uint64   `json:"completed_length_bytes,omitempty"`
-	SizeInBytes            uint64   `json:"size_bytes,omitempty"`
-	SpeedInBytesPerSecond  uint     `json:"speed,omitempty"`
-	Name                   string   `json:"name,omitempty"`
-	Path                   string   `json:"-"`
-	IsPublic               bool     `json:"is_public,omitempty"`
-	TaskType               TaskType `json:"task_type,omitempty"` // Whether the task is a download or an upload or other
-	CreatedAtUTC           string   `json:"created_at_utc,omitempty"`
-	UpdatedAtUTC           string   `json:"updated_at_utc,omitempty"`
-	ErrorMessage           string   `json:"error_message,omitempty"`
+	TaskID                 string     `json:"task_id,omitempty"`
+	DownloadID             string     `json:"download_id,omitempty"`
+	UploadID               string     `json:"upload_id,omitempty"` // The google drive ID or any other upload service ID if implemented in future
+	InitiatedByUserID      string     `json:"initiated_by_user_id"`
+	CompletedLengthInBytes uint64     `json:"completed_length_bytes,omitempty"`
+	SizeInBytes            uint64     `json:"size_bytes,omitempty"`
+	SpeedInBytesPerSecond  uint       `json:"speed,omitempty"`
+	Name                   string     `json:"name,omitempty"`
+	Path                   string     `json:"-"`
+	IsPublic               bool       `json:"is_public,omitempty"`
+	Status                 TaskStatus `json:"status,omitempty"`
+	CreatedAtUTC           string     `json:"created_at_utc,omitempty"`
+	UpdatedAtUTC           string     `json:"updated_at_utc,omitempty"`
+	ErrorMessage           string     `json:"error_message,omitempty"`
 }
 
 func (s Status) ToJSON() map[string]interface{} {
@@ -53,7 +54,7 @@ func (s Status) ToJSON() map[string]interface{} {
 		"name":                   s.Name,
 		"path":                   s.Path,
 		"is_public":              s.IsPublic,
-		"task_type":              string(s.TaskType),
+		"status":                 string(s.Status),
 		"created_at_utc":         s.CreatedAtUTC,
 		"updated_at_utc":         s.UpdatedAtUTC,
 		"error_message":          s.ErrorMessage,
@@ -91,8 +92,8 @@ func (s *Status) ToPartialJSON() map[string]interface{} {
 	if s.Path != "" {
 		data["path"] = s.Path
 	}
-	if s.TaskType != "" {
-		data["task_type"] = string(s.TaskType)
+	if s.Status != "" {
+		data["status"] = string(s.Status)
 	}
 	if s.CreatedAtUTC != "" {
 		data["created_at_utc"] = s.CreatedAtUTC
@@ -117,7 +118,7 @@ func NewStatusFromJSON(data map[string]string) (*Status, error) {
 	status.InitiatedByUserID = data["initiated_by_user_id"]
 	status.Name = data["name"]
 	status.Path = data["path"]
-	status.TaskType = TaskType(data["task_type"])
+	status.Status = TaskStatus(data["status"])
 	status.IsPublic = data["is_public"] == "true"
 	status.CreatedAtUTC = data["created_at_utc"]
 	status.UpdatedAtUTC = data["updated_at_utc"]

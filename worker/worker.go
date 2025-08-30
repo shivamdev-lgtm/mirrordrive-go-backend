@@ -123,7 +123,7 @@ func (w *TaskWorker) onDownloadProgress(ctx context.Context, event downloaders.D
 	status.CompletedLengthInBytes = event.DownloadedBytes
 	status.SizeInBytes = event.TotalBytes
 	status.SpeedInBytesPerSecond = event.DownloadSpeed
-	status.TaskType = models.TaskDownloading
+	status.Status = models.TaskDownloading
 
 	w.dbService.UpdateTask(ctx, status)
 	w.cacheService.SaveStatus(ctx, status)
@@ -202,7 +202,7 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 
 	uploadID, _, err := w.uploader.Upload(ctx, filePath, int64(status.SizeInBytes), func(uploadedBytes, percentage int64) {
 		status.CompletedLengthInBytes = uint64(uploadedBytes)
-		status.TaskType = models.TaskUploading
+		status.Status = models.TaskUploading
 		status.SpeedInBytesPerSecond = uint(uploadedBytes-lastUploaded) / (uint(time.Since(lastUpdated).Seconds()) + 1)
 
 		lastUpdated = time.Now()
@@ -212,7 +212,7 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "Error uploading file", slog.String("file_path", filePath), slog.String("task_id", status.TaskID), slog.Any("error", err))
-		status.TaskType = models.TaskFailed
+		status.Status = models.TaskFailed
 		status.ErrorMessage = err.Error()
 		status.SpeedInBytesPerSecond = 0
 		w.dbService.UpdateTask(ctx, status)
@@ -222,7 +222,7 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 
 	slog.InfoContext(ctx, "Upload completed", slog.String("file_path", filePath), slog.String("task_id", status.TaskID), slog.String("upload_id", uploadID), slog.Any("error", err))
 
-	status.TaskType = models.TaskCompleted
+	status.Status = models.TaskCompleted
 	status.SpeedInBytesPerSecond = 0
 	status.UploadID = uploadID
 

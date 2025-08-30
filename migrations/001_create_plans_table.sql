@@ -1,4 +1,4 @@
-CREATE TABLE "plans" (
+CREATE TABLE IF NOT EXISTS "plans" (
   "id"              UUID   PRIMARY KEY DEFAULT gen_random_uuid(),
   "label"           VARCHAR(100) NOT NULL,
   "description"     VARCHAR(1024) NOT NULL,

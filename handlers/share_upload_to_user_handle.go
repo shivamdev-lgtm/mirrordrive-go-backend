@@ -35,7 +35,7 @@ func (h *RequestHandler) ShareUploadToUser(c *gin.Context) {
 	} else if status == nil {
 		c.JSON(http.StatusNotFound, gin.H{"message": "Task not found"})
 		return
-	} else if status.TaskType != models.TaskCompleted {
+	} else if status.Status != models.TaskCompleted {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Task is not completed yet"})
 		return
 	} else if status.UploadID == "" {

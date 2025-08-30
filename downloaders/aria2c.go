@@ -326,7 +326,7 @@ func (a *Aria2cDownloader) GetStatus(ctx context.Context, downloadID string) (*m
 		SpeedInBytesPerSecond:  status.DownloadSpeed,
 		Name:                   name,
 		Path:                   status.Dir,
-		TaskType:               models.TaskDownloading,
+		Status:                 models.TaskDownloading,
 		ErrorMessage:           status.ErrorMessage,
 	}, nil
 }

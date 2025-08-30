@@ -252,7 +252,7 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 			initiated_by_user_id,
 			COALESCE(name, '') AS name,
 			COALESCE(path, '') AS path,
-			task_type,
+			status,
 			is_public,
 			COALESCE(size_in_bytes, 0) AS size_in_bytes,
 			created_at_utc,
@@ -267,7 +267,7 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 	var status models.Status
 	err := row.Scan(
 		&status.TaskID, &status.DownloadID, &status.UploadID, &status.InitiatedByUserID,
-		&status.Name, &status.Path, &status.TaskType, &status.IsPublic,
+		&status.Name, &status.Path, &status.Status, &status.IsPublic,
 		&status.SizeInBytes,
 		&status.CreatedAtUTC, &status.UpdatedAtUTC,
 	)
@@ -284,9 +284,17 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 
 func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string) ([]*models.Status, error) {
 	query := `
-		SELECT task_id, download_id, initiated_by_user_id,
-		       name, path, task_type, is_public, size_in_bytes,
-		       created_at_utc, updated_at_utc
+		SELECT task_id,
+			COALESCE(download_id, '') AS download_id,
+			COALESCE(upload_id, '') AS upload_id,
+			initiated_by_user_id,
+			COALESCE(name, '') AS name,
+			COALESCE(path, '') AS path,
+			status,
+			is_public,
+			COALESCE(size_in_bytes, 0) AS size_in_bytes,
+			created_at_utc,
+			COALESCE(updated_at_utc, created_at_utc) AS updated_at_utc
 		FROM tasks
 		WHERE initiated_by_user_id = $1;
 	`
@@ -302,18 +310,20 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string) ([]
 	for rows.Next() {
 		var s models.Status
 		err := rows.Scan(
-			&s.TaskID, &s.DownloadID, &s.InitiatedByUserID,
-			&s.Name, &s.Path, &s.TaskType, &s.IsPublic,
+			&s.TaskID, &s.DownloadID, &s.UploadID, &s.InitiatedByUserID,
+			&s.Name, &s.Path, &s.Status, &s.IsPublic,
 			&s.SizeInBytes,
 			&s.CreatedAtUTC, &s.UpdatedAtUTC,
 		)
 		if err != nil {
+			slog.ErrorContext(ctx, "Error scanning task row", slog.Any("error", err.Error()))
 			return nil, ErrGetTaskFailed
 		}
 		tasks = append(tasks, &s)
 	}
 
 	if err = rows.Err(); err != nil {
+		slog.ErrorContext(ctx, "Error iterating over task rows", slog.Any("error", err.Error()))
 		return nil, ErrGetTaskFailed
 	}
 
@@ -326,7 +336,7 @@ func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) e
 			download_id = CASE WHEN $1 <> '' THEN $1 ELSE download_id END,
 			name = CASE WHEN $2 <> '' THEN $2 ELSE name END,
     		path = CASE WHEN $3 <> '' THEN $3 ELSE path END,
-			task_type = $4,
+			status = $4,
 			size_in_bytes = $5,
 			error_message = $6,
 			upload_id = $7,
@@ -338,7 +348,7 @@ func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) e
 		status.DownloadID,
 		status.Name,
 		status.Path,
-		status.TaskType,
+		status.Status,
 		status.SizeInBytes,
 		status.ErrorMessage,
 		status.UploadID,
