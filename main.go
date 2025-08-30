@@ -14,9 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
-	"github.com/gin-gonic/gin/binding"
-	"github.com/go-playground/validator/v10"
 	"github.com/joho/godotenv"
 	"github.com/redis/go-redis/v9"
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
@@ -43,6 +42,9 @@ func main() {
 			Level: slog.LevelDebug,
 		}),
 	)
+
+	// Ensure yt-dlp and it's dependencies are installed
+	// ytdlp.MustInstall(ctx, nil)
 
 	// Replace the default logger
 	slog.SetDefault(logger)
@@ -130,10 +132,21 @@ func main() {
 	}
 
 	server := gin.Default()
+	// CORS configuration
+	server.Use(cors.New(cors.Config{
+		AllowOrigins:     []string{"*"},
+		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowHeaders:     []string{"Origin", "Authorization", "Content-Type", "Access-Control-Allow-Origin"},
+		ExposeHeaders:    []string{"Content-Length"},
+		AllowCredentials: true,
+		MaxAge:           12 * time.Hour,
+	}))
+
 	api := server.Group("/api")
 
 	requestHandler := handlers.NewRequestHandler(cacheService, &aria2Downloader, &uploader, dbSerivce, auth0WebhookToken)
 	r := router.NewRoutes(requestHandler)
+
 	router.AttachRoutes(api, r, middleware.CheckJWT(ctx, issuer, audience))
 
 	// HTTP server with graceful shutdown
