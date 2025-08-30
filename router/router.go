@@ -59,6 +59,15 @@ func NewRoutes(requestHandler *handlers.RequestHandler) Routes {
 		},
 
 		Route{
+			Name:           "Get Tasks By UserID",
+			Method:         http.MethodGet,
+			Pattern:        "/users/mirrors",
+			ProtectedRoute: true,
+			IsBlacklisted:  false,
+			HandlerFunc:    requestHandler.GetMirrorsByUser,
+		},
+
+		Route{
 			Name:           "Webhook: Auth0 User Created or Updated",
 			Method:         http.MethodPost,
 			Pattern:        "/auth0/users",
