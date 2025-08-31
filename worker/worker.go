@@ -75,6 +75,18 @@ func (w *TaskWorker) Start(ctx context.Context) {
 				if err != nil {
 					<-w.channel
 					slog.ErrorContext(ctx, "Failed to start download", slog.Any("error", err.Error()))
+
+					status := &models.Status{
+						TaskID:       task.ID,
+						ErrorMessage: err.Error(),
+					}
+					if err := w.cacheService.SaveStatus(ctx, status); err != nil {
+						slog.ErrorContext(ctx, "Error saving task status to cache", slog.Any("error", err.Error()), slog.String("task_id", task.ID))
+					}
+
+					if err := w.dbService.UpdateTask(ctx, status); err != nil {
+						slog.ErrorContext(ctx, "Error saving task status to cache", slog.Any("error", err.Error()), slog.String("task_id", task.ID))
+					}
 					continue
 				}
 
