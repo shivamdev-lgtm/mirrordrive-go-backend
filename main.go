@@ -49,9 +49,11 @@ func main() {
 	// Replace the default logger
 	slog.SetDefault(logger)
 
-	err := godotenv.Load()
-	if err != nil {
-		slog.ErrorContext(ctx, "Error loading .env file")
+	env := os.Getenv("ENV")
+	if env == "" || env == "dev" {
+		if err := godotenv.Load(); err != nil {
+			slog.Warn("Error loading .env file")
+		}
 	}
 
 	issuer := os.Getenv("AUTH0_DOMAIN") // must be like: https://TENANT_NAME.auth0.com/

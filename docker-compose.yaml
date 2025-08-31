@@ -1,15 +1,17 @@
+version: "3.9"
+
 services:
   redis:
-    image: redis
+    image: redis:7-alpine
     container_name: mirror-redis
     command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
-  
+
   postgres:
-    image: postgres:17.6
+    image: postgres:17.6-alpine
     container_name: mirror-postgres
     environment:
       POSTGRES_USER: postgres
@@ -19,6 +21,19 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+
+  app:
+    build: .
+    container_name: mirror-app
+    ports:
+      - "3000:3000"
+    depends_on:
+      - postgres
+      - redis
+    env_file:
+      - .env
+    volumes:
+      - ./downloads:/app/downloads
 
 volumes:
   redis_data:

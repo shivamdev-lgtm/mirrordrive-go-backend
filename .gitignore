@@ -26,3 +26,4 @@ bin/
 downloads/
 credentials.json
 token.json
+.env.*
