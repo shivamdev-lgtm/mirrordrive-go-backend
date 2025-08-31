@@ -78,6 +78,7 @@ func (w *TaskWorker) Start(ctx context.Context) {
 
 					status := &models.Status{
 						TaskID:       task.ID,
+						Status:       models.TaskFailed,
 						ErrorMessage: err.Error(),
 					}
 					if err := w.cacheService.SaveStatus(ctx, status); err != nil {
