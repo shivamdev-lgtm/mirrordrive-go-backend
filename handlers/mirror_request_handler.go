@@ -68,16 +68,13 @@ func (h *RequestHandler) MirrorRequestHandler(c *gin.Context) {
 	}
 
 	task := models.Task{
-		URL:    req.URL,
-		ID:     uuid.New().String(),
-		UserID: userID,
+		URL:              req.URL,
+		ID:               uuid.New().String(),
+		UserID:           userID,
+		PostDownloadTask: req.PostDownloadTask,
 	}
 
-	if err := h.dbService.InsertTask(c, &models.Task{
-		ID:     task.ID,
-		UserID: userID,
-		URL:    req.URL,
-	}); err != nil {
+	if err := h.dbService.InsertTask(c, &task); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create task"})
 		return
 	}

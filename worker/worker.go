@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"path"
 	"time"
 
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
@@ -136,7 +137,6 @@ func (w *TaskWorker) onDownloadProgress(ctx context.Context, event downloaders.D
 	status.CompletedLengthInBytes = event.DownloadedBytes
 	status.SizeInBytes = event.TotalBytes
 	status.SpeedInBytesPerSecond = event.DownloadSpeed
-	status.Status = models.TaskDownloading
 
 	w.dbService.UpdateTask(ctx, status)
 	w.cacheService.SaveStatus(ctx, status)
@@ -151,9 +151,20 @@ func (w *TaskWorker) onTorrentMetaDownloadComplete(ctx context.Context, event do
 		slog.ErrorContext(ctx, "Error getting download status", slog.Any("error", err.Error()), slog.String("download_id", event.DownloadID))
 		return
 	} else {
-		status.TaskID = event.TaskID
-		w.dbService.UpdateTask(ctx, status)
-		w.cacheService.SaveStatus(ctx, status)
+		var dbStatus = &models.Status{
+			TaskID:                 event.TaskID,
+			DownloadID:             status.DownloadID,
+			ErrorMessage:           status.Error,
+			Name:                   status.Name,
+			Path:                   status.Path,
+			SizeInBytes:            status.SizeInBytes,
+			CompletedLengthInBytes: status.CompletedLengthInBytes,
+			SpeedInBytesPerSecond:  status.SpeedInBytesPerSecond,
+			Status:                 models.TaskDownloading,
+		}
+
+		w.dbService.UpdateTask(ctx, dbStatus)
+		w.cacheService.SaveStatus(ctx, dbStatus)
 	}
 }
 
@@ -161,26 +172,88 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 	slog.InfoContext(ctx, "Download completed", slog.String("download_id", event.DownloadID), slog.String("task_id", event.TaskID), slog.String("file_path", event.FilePath))
 	<-w.channel
 
-	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err != nil {
+	status, err := w.downloader.GetStatus(ctx, event.DownloadID)
+	if err != nil {
 		slog.ErrorContext(ctx, "Error getting download status", slog.Any("error", err.Error()), slog.String("download_id", event.DownloadID))
 		return
-	} else {
-		status.TaskID = event.TaskID
+	}
+
+	dbStatus, err := w.cacheService.GetStatus(ctx, event.TaskID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error getting status from cache", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
+		return
+	}
+
+	dbStatus.SizeInBytes = status.SizeInBytes
+	dbStatus.CompletedLengthInBytes = status.CompletedLengthInBytes
+
+	eventPath := event.FilePath
+
+	if dbStatus.PostDownloadTask == models.PostDownloadArchive {
+		filePath, err := w.archiveFilePath(ctx, event, dbStatus)
+		if err != nil {
+			return
+		}
+
+		eventPath = filePath
+		slog.InfoContext(ctx, "Files archived", slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
+	}
+
+	dbStatus.Status = models.TaskUploading
+	w.dbService.UpdateTask(ctx, dbStatus)
+	w.cacheService.SaveStatus(ctx, dbStatus)
+
+	// Upload in background
+	go w.startUpload(ctx, dbStatus, eventPath)
+}
+
+func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.DownloaderEvent, status *models.Status) (string, error) {
+	eventPath := path.Join(event.FilePath, status.Name) + ".zip"
+	archiver := NewZipArchiver(3 * time.Second)
+	slog.InfoContext(ctx, "Starting to archive downloaded files", slog.String("source_dir", event.FilePath), slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
+	err := archiver.ArchiveWithProgress(ctx, path.Join(event.FilePath, status.Name), eventPath, func(processedBytes, total int64) {
+		slog.InfoContext(ctx, "Archiving progress", slog.String("task_id", event.TaskID), slog.Int64("bytes_done", processedBytes), slog.Int64("total_bytes", total), slog.Float64("percent_done", float64(processedBytes)/float64(total)*100.0))
+		status.CompletedLengthInBytes = uint64(processedBytes)
+		status.SizeInBytes = uint64(total)
+		status.SpeedInBytesPerSecond = uint(uint64(processedBytes) / 5) // since progress is reported every 5 seconds
+		status.Status = models.TaskArchiving
+		w.cacheService.SaveStatus(ctx, status)
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "Error archiving files", slog.Any("error", err.Error()), slog.String("source_dir", event.FilePath), slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
+		status.Status = models.TaskFailed
+		status.ErrorMessage = err.Error()
+		status.SpeedInBytesPerSecond = 0
 		w.dbService.UpdateTask(ctx, status)
 		w.cacheService.SaveStatus(ctx, status)
-
-		// Upload in background
-		go w.startUpload(ctx, status, event.FilePath)
+		_ = os.RemoveAll(event.FilePath)
+		return "", err
 	}
+
+	slog.InfoContext(ctx, "Archiving completed", slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
+	go os.RemoveAll(event.FilePath) // remove the original files in background, not blocking the main flow
+
+	return eventPath, nil
 }
 
 func (w *TaskWorker) onDownloadCancelled(ctx context.Context, event downloaders.DownloaderEvent) {
 	slog.InfoContext(ctx, "Download cancelled", slog.String("download_id", event.DownloadID), slog.String("task_id", event.TaskID))
 
 	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err == nil {
-		status.TaskID = event.TaskID
-		w.dbService.UpdateTask(ctx, status)
-		w.cacheService.SaveStatus(ctx, status)
+		var dbStatus = &models.Status{
+			TaskID:                 event.TaskID,
+			DownloadID:             status.DownloadID,
+			ErrorMessage:           status.Error,
+			Name:                   status.Name,
+			Path:                   status.Path,
+			SizeInBytes:            status.SizeInBytes,
+			CompletedLengthInBytes: status.CompletedLengthInBytes,
+			SpeedInBytesPerSecond:  status.SpeedInBytesPerSecond,
+			Status:                 models.TaskDownloading,
+		}
+
+		w.dbService.UpdateTask(ctx, dbStatus)
+		w.cacheService.SaveStatus(ctx, dbStatus)
 	}
 
 	_ = os.Remove(event.FilePath)
@@ -190,17 +263,39 @@ func (w *TaskWorker) onDownloadCancelled(ctx context.Context, event downloaders.
 func (w *TaskWorker) onDownloadStarted(ctx context.Context, event downloaders.DownloaderEvent) {
 	<-time.After(3 * time.Second)
 	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err == nil {
-		status.TaskID = event.TaskID
-		w.dbService.UpdateTask(ctx, status)
-		w.cacheService.SaveStatus(ctx, status)
+		var dbStatus = &models.Status{
+			TaskID:                 event.TaskID,
+			DownloadID:             status.DownloadID,
+			ErrorMessage:           status.Error,
+			Name:                   status.Name,
+			Path:                   status.Path,
+			SizeInBytes:            status.SizeInBytes,
+			CompletedLengthInBytes: status.CompletedLengthInBytes,
+			SpeedInBytesPerSecond:  status.SpeedInBytesPerSecond,
+			Status:                 models.TaskDownloading,
+		}
+
+		w.dbService.UpdateTask(ctx, dbStatus)
+		w.cacheService.SaveStatus(ctx, dbStatus)
 	}
 }
 
 func (w *TaskWorker) onDownloadError(ctx context.Context, event downloaders.DownloaderEvent) {
 	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err == nil {
-		status.TaskID = event.TaskID
-		w.dbService.UpdateTask(ctx, status)
-		w.cacheService.SaveStatus(ctx, status)
+		var dbStatus = &models.Status{
+			TaskID:                 event.TaskID,
+			DownloadID:             status.DownloadID,
+			ErrorMessage:           status.Error,
+			Name:                   status.Name,
+			Path:                   status.Path,
+			SizeInBytes:            status.SizeInBytes,
+			CompletedLengthInBytes: status.CompletedLengthInBytes,
+			SpeedInBytesPerSecond:  status.SpeedInBytesPerSecond,
+			Status:                 models.TaskDownloading,
+		}
+
+		w.dbService.UpdateTask(ctx, dbStatus)
+		w.cacheService.SaveStatus(ctx, dbStatus)
 	}
 	_ = os.Remove(event.FilePath)
 	<-w.channel

@@ -302,7 +302,7 @@ func (a *Aria2cDownloader) CancelDownload(ctx context.Context, downloadID string
 	return nil
 }
 
-func (a *Aria2cDownloader) GetStatus(ctx context.Context, downloadID string) (*models.Status, error) {
+func (a *Aria2cDownloader) GetStatus(ctx context.Context, downloadID string) (*models.DownloadStatus, error) {
 	status, err := a.client.TellStatus(downloadID)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error getting status", slog.Any("error", err.Error()))
@@ -319,14 +319,13 @@ func (a *Aria2cDownloader) GetStatus(ctx context.Context, downloadID string) (*m
 		name = "unknown"
 	}
 
-	return &models.Status{
+	return &models.DownloadStatus{
 		DownloadID:             status.GID,
 		CompletedLengthInBytes: uint64(status.CompletedLength),
 		SizeInBytes:            uint64(status.TotalLength),
 		SpeedInBytesPerSecond:  status.DownloadSpeed,
 		Name:                   name,
 		Path:                   status.Dir,
-		Status:                 models.TaskDownloading,
-		ErrorMessage:           status.ErrorMessage,
+		Error:                  status.ErrorMessage,
 	}, nil
 }

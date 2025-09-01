@@ -41,5 +41,5 @@ type Downloader interface {
 	PauseDownload(ctx context.Context, downloadID string) error
 	ResumeDownload(ctx context.Context, downloadID string) error
 	CancelDownload(ctx context.Context, downloadID string) error
-	GetStatus(ctx context.Context, downloadID string) (*models.Status, error)
+	GetStatus(ctx context.Context, downloadID string) (*models.DownloadStatus, error)
 }

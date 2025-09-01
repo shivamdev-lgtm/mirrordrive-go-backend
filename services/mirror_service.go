@@ -229,12 +229,27 @@ func (s *MirrorService) DeleteUserByAuth0ID(ctx context.Context, userID string) 
 func (s *MirrorService) InsertTask(ctx context.Context, task *models.Task) error {
 	query := `
 		INSERT INTO tasks (
-			task_id, initiated_by_user_id, is_public, url
-		) VALUES ($1, $2, $3, $4);
+			task_id,
+			initiated_by_user_id,
+			is_public,
+			url,
+			post_download_task
+		)
+		VALUES (
+			$1,
+			$2,
+			$3,
+			$4,
+			$5
+		);
 	`
 
+	if task.PostDownloadTask == "" {
+		task.PostDownloadTask = models.PostDownloadNone
+	}
+
 	if _, err := s.db.ExecContext(ctx, query, task.ID,
-		task.UserID, true, task.URL,
+		task.UserID, true, task.URL, task.PostDownloadTask,
 	); err != nil {
 		slog.ErrorContext(ctx, "Error inserting task", slog.Any("error", err.Error()))
 		return ErrInsertTaskFailed
@@ -255,6 +270,7 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 			status,
 			is_public,
 			COALESCE(size_in_bytes, 0) AS size_in_bytes,
+			post_download_task,
 			created_at_utc,
 			COALESCE(updated_at_utc, created_at_utc) AS updated_at_utc
 		FROM 
@@ -268,7 +284,7 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 	err := row.Scan(
 		&status.TaskID, &status.DownloadID, &status.UploadID, &status.InitiatedByUserID,
 		&status.Name, &status.Path, &status.Status, &status.IsPublic,
-		&status.SizeInBytes,
+		&status.SizeInBytes, &status.PostDownloadTask,
 		&status.CreatedAtUTC, &status.UpdatedAtUTC,
 	)
 	if err != nil {
@@ -293,6 +309,7 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, fil
 			status,
 			is_public,
 			COALESCE(size_in_bytes, 0) AS size_in_bytes,
+			post_download_task,
 			created_at_utc,
 			COALESCE(updated_at_utc, created_at_utc) AS updated_at_utc
 		FROM tasks
@@ -319,7 +336,7 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, fil
 		err := rows.Scan(
 			&s.TaskID, &s.DownloadID, &s.UploadID, &s.InitiatedByUserID,
 			&s.Name, &s.Path, &s.Status, &s.IsPublic,
-			&s.SizeInBytes,
+			&s.SizeInBytes, &s.PostDownloadTask,
 			&s.CreatedAtUTC, &s.UpdatedAtUTC,
 		)
 		if err != nil {
@@ -347,8 +364,9 @@ func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) e
 			size_in_bytes = $5,
 			error_message = $6,
 			upload_id = $7,
+			post_download_task = CASE WHEN $8 <> '' THEN $8::post_download_tasks ELSE post_download_task END,
 			updated_at_utc = NOW()
-		WHERE task_id = $8;
+		WHERE task_id = $9;
 	`
 
 	if _, err := s.db.ExecContext(ctx, query,
@@ -359,6 +377,7 @@ func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) e
 		status.SizeInBytes,
 		status.ErrorMessage,
 		status.UploadID,
+		status.PostDownloadTask,
 		status.TaskID,
 	); err != nil {
 		slog.ErrorContext(ctx, "Error updating task", slog.Any("error", err.Error()))

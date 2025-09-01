@@ -25,21 +25,30 @@ var (
 	SecondaryTaskStream Stream = "secondary_stream" // small tasks like metadata fetching
 )
 
+type PostDownloadTask string
+
+var (
+	PostDownloadNone    PostDownloadTask = "none"
+	PostDownloadArchive PostDownloadTask = "archive"
+	PostDownloadExtract PostDownloadTask = "extract"
+)
+
 type Status struct {
-	TaskID                 string     `json:"task_id,omitempty"`
-	DownloadID             string     `json:"download_id,omitempty"`
-	UploadID               string     `json:"upload_id,omitempty"` // The google drive ID or any other upload service ID if implemented in future
-	InitiatedByUserID      string     `json:"initiated_by_user_id"`
-	CompletedLengthInBytes uint64     `json:"completed_length_bytes,omitempty"`
-	SizeInBytes            uint64     `json:"size_bytes,omitempty"`
-	SpeedInBytesPerSecond  uint       `json:"speed,omitempty"`
-	Name                   string     `json:"name,omitempty"`
-	Path                   string     `json:"-"`
-	IsPublic               bool       `json:"is_public,omitempty"`
-	Status                 TaskStatus `json:"status,omitempty"`
-	CreatedAtUTC           string     `json:"created_at_utc,omitempty"`
-	UpdatedAtUTC           string     `json:"updated_at_utc,omitempty"`
-	ErrorMessage           string     `json:"error_message,omitempty"`
+	TaskID                 string           `json:"task_id,omitempty"`
+	DownloadID             string           `json:"download_id,omitempty"`
+	UploadID               string           `json:"upload_id,omitempty"` // The google drive ID or any other upload service ID if implemented in future
+	InitiatedByUserID      string           `json:"initiated_by_user_id"`
+	CompletedLengthInBytes uint64           `json:"completed_length_bytes,omitempty"`
+	SizeInBytes            uint64           `json:"size_bytes,omitempty"`
+	SpeedInBytesPerSecond  uint             `json:"speed,omitempty"`
+	Name                   string           `json:"name,omitempty"`
+	Path                   string           `json:"-"`
+	IsPublic               bool             `json:"is_public,omitempty"`
+	Status                 TaskStatus       `json:"status,omitempty"`
+	PostDownloadTask       PostDownloadTask `json:"post_download_task"`
+	CreatedAtUTC           string           `json:"created_at_utc"`
+	UpdatedAtUTC           string           `json:"updated_at_utc,omitempty"`
+	ErrorMessage           string           `json:"error_message,omitempty"`
 }
 
 func (s Status) ToJSON() map[string]interface{} {
@@ -55,13 +64,15 @@ func (s Status) ToJSON() map[string]interface{} {
 		"path":                   s.Path,
 		"is_public":              s.IsPublic,
 		"status":                 string(s.Status),
+		"post_download_task":     s.PostDownloadTask,
 		"created_at_utc":         s.CreatedAtUTC,
 		"updated_at_utc":         s.UpdatedAtUTC,
 		"error_message":          s.ErrorMessage,
 	}
 }
 
-// Only includes non-empty fields
+// Only includes non-empty fields.
+// DO NOT add checks for boolean fields as they can be false.
 func (s *Status) ToPartialJSON() map[string]interface{} {
 	data := make(map[string]interface{})
 
@@ -104,7 +115,11 @@ func (s *Status) ToPartialJSON() map[string]interface{} {
 	if s.ErrorMessage != "" {
 		data["error_message"] = s.ErrorMessage
 	}
+	if s.PostDownloadTask != "" {
+		data["post_download_task"] = string(s.PostDownloadTask)
+	}
 
+	// Always include boolean fields
 	data["is_public"] = s.IsPublic
 
 	return data
@@ -113,6 +128,7 @@ func (s *Status) ToPartialJSON() map[string]interface{} {
 func NewStatusFromJSON(data map[string]string) (*Status, error) {
 	var status Status
 
+	status.TaskID = data["task_id"]
 	status.DownloadID = data["download_id"]
 	status.UploadID = data["upload_id"]
 	status.InitiatedByUserID = data["initiated_by_user_id"]
@@ -123,6 +139,7 @@ func NewStatusFromJSON(data map[string]string) (*Status, error) {
 	status.CreatedAtUTC = data["created_at_utc"]
 	status.UpdatedAtUTC = data["updated_at_utc"]
 	status.ErrorMessage = data["error_message"]
+	status.PostDownloadTask = PostDownloadTask(data["post_download_task"])
 	if completedLengthInBytes, err := strconv.ParseUint(data["completed_length_bytes"], 10, 64); err != nil {
 		status.CompletedLengthInBytes = 0
 	} else {
