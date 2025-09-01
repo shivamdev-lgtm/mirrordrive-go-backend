@@ -37,20 +37,22 @@ var (
 )
 
 func main() {
-	logger := slog.New(
-		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-			Level: slog.LevelDebug,
-		}),
-	)
 
 	// Ensure yt-dlp and it's dependencies are installed
 	// ytdlp.MustInstall(ctx, nil)
 
 	// Replace the default logger
-	slog.SetDefault(logger)
 
 	env := os.Getenv("ENV")
 	if env == "" || env == "dev" {
+		logger := slog.New(
+			slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+				Level: slog.LevelDebug,
+			}),
+		)
+
+		slog.SetDefault(logger)
+
 		if err := godotenv.Load(".env.local"); err != nil {
 			slog.Warn("Error loading .env file")
 		}
