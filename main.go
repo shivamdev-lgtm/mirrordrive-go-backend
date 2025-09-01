@@ -51,7 +51,7 @@ func main() {
 
 	env := os.Getenv("ENV")
 	if env == "" || env == "dev" {
-		if err := godotenv.Load(); err != nil {
+		if err := godotenv.Load(".env.local"); err != nil {
 			slog.Warn("Error loading .env file")
 		}
 	}
