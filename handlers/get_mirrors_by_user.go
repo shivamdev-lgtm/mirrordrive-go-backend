@@ -14,7 +14,7 @@ func (h *RequestHandler) GetMirrorsByUser(c *gin.Context) {
 	}
 
 	userID, err := h.dbService.GetUserIDByAuth0ID(c, authID)
-	if err != nil {
+	if err != nil || userID == "" {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get user ID"})
 		return
 	}
