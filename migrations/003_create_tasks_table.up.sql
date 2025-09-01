@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     url_hash UUID GENERATED ALWAYS AS (uuid_generate_v5(uuid_ns_url(), url)) STORED,
     download_id VARCHAR(100),
     upload_id VARCHAR(100),
-    initiated_by_user_id VARCHAR(100) REFERENCES users(user_id) NOT NULL,
+    initiated_by_user_id UUID REFERENCES users(user_id) NOT NULL,
     size_in_bytes BIGINT,
     name TEXT,
     path TEXT,
