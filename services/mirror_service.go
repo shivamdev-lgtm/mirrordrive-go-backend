@@ -23,7 +23,7 @@ type Service interface {
 	// Task related methods
 	InsertTask(ctx context.Context, status *models.Task) error
 	GetTaskStatusByID(ctx context.Context, taskID string) (*models.Status, error)
-	GetTasksByUserID(ctx context.Context, userID string) ([]*models.Status, error)
+	GetTasksByUserID(ctx context.Context, userID string, filters []models.TaskStatus) ([]*models.Status, error)
 	UpdateTask(ctx context.Context, status *models.Status) error
 	GetUploadIDByDownloadURL(ctx context.Context, url string) (string, error)
 }
@@ -282,7 +282,7 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 	return &status, nil
 }
 
-func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string) ([]*models.Status, error) {
+func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, filters []models.TaskStatus) ([]*models.Status, error) {
 	query := `
 		SELECT task_id,
 			COALESCE(download_id, '') AS download_id,
@@ -296,10 +296,17 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string) ([]
 			created_at_utc,
 			COALESCE(updated_at_utc, created_at_utc) AS updated_at_utc
 		FROM tasks
-		WHERE initiated_by_user_id = $1;
+		WHERE initiated_by_user_id = $1
 	`
+	args := []interface{}{userID}
 
-	rows, err := s.db.QueryContext(ctx, query, userID)
+	// Add OR filter for statuses if provided
+	if len(filters) > 0 {
+		query += ` AND status = ANY($2)`
+		args = append(args, pq.Array(filters))
+	}
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error getting tasks by user ID", slog.Any("error", err.Error()))
 		return nil, ErrGetTaskFailed

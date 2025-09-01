@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shivamdev-lgtm/go-mirror/models"
 )
 
 func (h *RequestHandler) GetMirrorsByUser(c *gin.Context) {
@@ -19,16 +21,24 @@ func (h *RequestHandler) GetMirrorsByUser(c *gin.Context) {
 		return
 	}
 
-	mirrors, err := h.dbService.GetTasksByUserID(c, userID)
+	statusQuery := c.Query("status")
+	var statuses []models.TaskStatus
+	if statusQuery != "" {
+		for _, s := range strings.Split(statusQuery, ",") {
+			statuses = append(statuses, models.TaskStatus(strings.TrimSpace(s)))
+		}
+	}
+
+	mirrors, err := h.dbService.GetTasksByUserID(c, userID, statuses)
 	if err != nil {
-		c.JSON(500, gin.H{"error": "Failed to fetch mirrors"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch mirrors"})
 		return
 	}
 
 	if len(mirrors) == 0 {
-		c.JSON(200, gin.H{"mirrors": []interface{}{}})
+		c.JSON(http.StatusOK, gin.H{"mirrors": []interface{}{}})
 		return
 	}
 
-	c.JSON(200, gin.H{"mirrors": mirrors})
+	c.JSON(http.StatusOK, gin.H{"mirrors": mirrors})
 }
