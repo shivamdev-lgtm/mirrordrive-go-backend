@@ -208,10 +208,12 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 }
 
 func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.DownloaderEvent, status *models.Status) (string, error) {
-	eventPath := path.Join(event.FilePath, status.Name) + ".zip"
+	destPath := path.Join(event.FilePath, status.Name) + ".zip"
+	srcPath := path.Join(event.FilePath, status.Name)
+
 	archiver := NewZipArchiver(3 * time.Second)
-	slog.InfoContext(ctx, "Starting to archive downloaded files", slog.String("source_dir", event.FilePath), slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
-	err := archiver.ArchiveWithProgress(ctx, path.Join(event.FilePath, status.Name), eventPath, func(processedBytes, total int64) {
+	slog.InfoContext(ctx, "Starting to archive downloaded files", slog.String("source_path", srcPath), slog.String("archive_path", destPath), slog.String("task_id", event.TaskID))
+	err := archiver.ArchiveWithProgress(ctx, srcPath, destPath, func(processedBytes, total int64) {
 		slog.InfoContext(ctx, "Archiving progress", slog.String("task_id", event.TaskID), slog.Int64("bytes_done", processedBytes), slog.Int64("total_bytes", total), slog.Float64("percent_done", float64(processedBytes)/float64(total)*100.0))
 		status.CompletedLengthInBytes = uint64(processedBytes)
 		status.SizeInBytes = uint64(total)
@@ -220,7 +222,7 @@ func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.Down
 		w.cacheService.SaveStatus(ctx, status)
 	})
 	if err != nil {
-		slog.ErrorContext(ctx, "Error archiving files", slog.Any("error", err.Error()), slog.String("source_dir", event.FilePath), slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
+		slog.ErrorContext(ctx, "Error archiving files", slog.Any("error", err.Error()), slog.String("source_dir", srcPath), slog.String("archive_path", destPath), slog.String("task_id", event.TaskID))
 		status.Status = models.TaskFailed
 		status.ErrorMessage = err.Error()
 		status.SpeedInBytesPerSecond = 0
@@ -230,10 +232,10 @@ func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.Down
 		return "", err
 	}
 
-	slog.InfoContext(ctx, "Archiving completed", slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
-	go os.RemoveAll(event.FilePath) // remove the original files in background, not blocking the main flow
+	slog.InfoContext(ctx, "Archiving completed", slog.String("archive_path", destPath), slog.String("task_id", event.TaskID))
+	go os.RemoveAll(srcPath) // remove the original files in background, not blocking the main flow
 
-	return eventPath, nil
+	return destPath, nil
 }
 
 func (w *TaskWorker) onDownloadCancelled(ctx context.Context, event downloaders.DownloaderEvent) {
@@ -308,7 +310,7 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 	lastUploaded := int64(0)
 	defer os.RemoveAll(filePath)
 
-	uploadID, _, err := w.uploader.Upload(ctx, filePath, int64(status.SizeInBytes), func(uploadedBytes, percentage int64) {
+	uploadID, _, err := w.uploader.Upload(ctx, status.TaskID, filePath, int64(status.SizeInBytes), func(uploadedBytes, percentage int64) {
 		status.CompletedLengthInBytes = uint64(uploadedBytes)
 		status.Status = models.TaskUploading
 		status.SpeedInBytesPerSecond = uint(uploadedBytes-lastUploaded) / (uint(time.Since(lastUpdated).Seconds()) + 1)

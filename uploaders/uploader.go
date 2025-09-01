@@ -15,7 +15,7 @@ import (
 const GoogleDriveFolderMimeType = "application/vnd.google-apps.folder"
 
 type Uploader interface {
-	Upload(ctx context.Context, filePath string, totalSize int64, onProgress func(uploaded_bytes, percentage int64)) (string, string, error)
+	Upload(ctx context.Context, taskID, filePath string, totalSize int64, onProgress func(uploaded_bytes, percentage int64)) (string, string, error)
 	MakeAccesibleToUser(ctx context.Context, ID, userEmail string) error
 	Delete(fileID string) error
 	CancelUpload(fileID string) error
@@ -148,8 +148,9 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, path, parentID str
 	return createdFile.Id, nil
 }
 
-func (u *GoogleDriveUploader) Upload(ctx context.Context, filePath string, totalSize int64, onProgress func(uploaded_bytes, percentage int64)) (string, string, error) {
+func (u *GoogleDriveUploader) Upload(ctx context.Context, taskID, filePath string, totalSize int64, onProgress func(uploaded_bytes, percentage int64)) (string, string, error) {
 	var uploadedSoFar int64 = 0
+
 	// Wrap the callback to include percentage
 	progressWrapper := func(uploaded, total int64) {
 		if total > 0 {
@@ -158,6 +159,35 @@ func (u *GoogleDriveUploader) Upload(ctx context.Context, filePath string, total
 			onProgress(uploaded, 0)
 		}
 	}
+
+	fi, err := os.Stat(filePath)
+	if err != nil {
+		fmt.Println(err)
+		return "", "", ErrCouldNotStat
+	}
+	if fi.Mode().IsRegular() {
+		taskFolder := &drive.File{
+			Name:     taskID,
+			MimeType: GoogleDriveFolderMimeType,
+		}
+
+		if u.rootFolderID != "" {
+			taskFolder.Parents = []string{u.rootFolderID}
+		}
+
+		createdFolder, err := u.client.Files.Create(taskFolder).SupportsAllDrives(true).Context(ctx).Do()
+		if err != nil {
+			return "", "", err
+		}
+
+		// Upload file into that folder
+		fileID, err := u.uploadFile(ctx, filePath, createdFolder.Id, &uploadedSoFar, totalSize, progressWrapper)
+		if err != nil {
+			return "", "", ErrUploadFailed
+		}
+		return fileID, fmt.Sprintf("https://drive.google.com/file/d/%s/view", fileID), nil
+	}
+
 	return u.uploadToDrive(ctx, filePath, u.rootFolderID, &uploadedSoFar, totalSize, progressWrapper)
 }
 
