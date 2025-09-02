@@ -150,9 +150,12 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, path, parentID str
 			// Retry only on 429 or 5xx
 			if gErr, ok := e.(*googleapi.Error); ok {
 				if gErr.Code == 429 || (gErr.Code >= 500 && gErr.Code <= 599) {
+					slog.ErrorContext(ctx, "Retryable error while uploading file to Drive", slog.Any("error", e.Error()))
 					return e
 				}
 			}
+
+			slog.ErrorContext(ctx, "Non-retryable error while uploading file to Drive! Stopping", slog.Any("error", e.Error()))
 			// Fail immediately for other errors (auth, 4xx, etc.)
 			return backoffPermanentError{e}
 		}
@@ -190,9 +193,13 @@ func (u *GoogleDriveUploader) createFolder(ctx context.Context, name string, par
 			if gErr, ok := e.(*googleapi.Error); ok {
 				// Retry on 429 or 5xx
 				if gErr.Code == 429 || (gErr.Code >= 500 && gErr.Code <= 599) {
+					slog.ErrorContext(ctx, "Retryable error while creating folder on Drive", slog.Any("error", e.Error()))
 					return e
 				}
 			}
+
+			slog.ErrorContext(ctx, "Non-retryable error while creating folder on Drive! Stopping", slog.Any("error", e.Error()))
+			// Fail immediately for other errors (auth, 4xx, etc.)
 			return backoffPermanentError{e}
 		}
 		return nil
