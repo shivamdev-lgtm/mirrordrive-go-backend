@@ -23,15 +23,23 @@ func (h *RequestHandler) GetMirrorStatusHandler(c *gin.Context) {
 		return
 	}
 
+	h.startSSEConnection(c)
+
 	// If task is already completed/failed/cancelled or has an error, send a single SSE event
 	if isTerminalStatus(status) {
-		h.startSSEConnection(c)
-		h.sseWrite(c, "complete", status)
+		eventName := "complete"
+		switch status.Status {
+		case models.TaskFailed:
+			eventName = "failed"
+		case models.TaskCancelled:
+			eventName = "cancelled"
+		}
+
+		h.sseWrite(c, eventName, status)
 		return
 	}
 
-	// Otherwise, start streaming progress updates via SSE
-	h.startSSEConnection(c)
+	h.sseWrite(c, "progress", status) // Send first update immediately
 	streamStatusUpdates(c, h, taskID)
 }
 
