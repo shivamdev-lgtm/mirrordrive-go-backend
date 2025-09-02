@@ -190,9 +190,9 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 	eventPath := event.FilePath
 
 	// Do not block downloader thread
-	go func() {
-		if dbStatus.PostDownloadTask == models.PostDownloadArchive {
-			filePath, err := w.archiveFilePath(ctx, event, dbStatus)
+	go func(ctx context.Context, event downloaders.DownloaderEvent, status models.Status) {
+		if status.PostDownloadTask == models.PostDownloadArchive {
+			filePath, err := w.archiveFilePath(ctx, event, &status)
 			if err != nil {
 				return
 			}
@@ -201,13 +201,13 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 			slog.InfoContext(ctx, "Files archived", slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
 		}
 
-		dbStatus.Status = models.TaskUploading
-		w.dbService.UpdateTask(ctx, dbStatus)
-		w.cacheService.SaveStatus(ctx, dbStatus)
+		status.Status = models.TaskUploading
+		w.dbService.UpdateTask(ctx, &status)
+		w.cacheService.SaveStatus(ctx, &status)
 
 		// Upload in background
-		go w.startUpload(ctx, dbStatus, eventPath)
-	}()
+		go w.startUpload(ctx, &status, eventPath)
+	}(ctx, event, *dbStatus)
 }
 
 func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.DownloaderEvent, status *models.Status) (string, error) {
@@ -311,7 +311,7 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 
 	lastUpdated := time.Now()
 	lastUploaded := int64(0)
-	defer os.RemoveAll(filePath)
+	// defer os.RemoveAll(filePath)
 
 	uploadID, _, err := w.uploader.Upload(ctx, status.TaskID, filePath, int64(status.SizeInBytes), func(uploadedBytes, percentage int64) {
 		status.CompletedLengthInBytes = uint64(uploadedBytes)
