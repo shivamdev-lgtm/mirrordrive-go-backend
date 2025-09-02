@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -149,7 +150,7 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, path, parentID str
 		if e != nil {
 			// Retry only on 429 or 5xx
 			if gErr, ok := e.(*googleapi.Error); ok {
-				if gErr.Code == 429 || (gErr.Code >= 500 && gErr.Code <= 599) {
+				if gErr.Code == http.StatusTooManyRequests || (gErr.Code >= http.StatusInternalServerError && gErr.Code <= 599) {
 					slog.ErrorContext(ctx, "Retryable error while uploading file to Drive", slog.Any("error", e.Error()))
 					return e
 				}
@@ -192,7 +193,7 @@ func (u *GoogleDriveUploader) createFolder(ctx context.Context, name string, par
 		if e != nil {
 			if gErr, ok := e.(*googleapi.Error); ok {
 				// Retry on 429 or 5xx
-				if gErr.Code == 429 || (gErr.Code >= 500 && gErr.Code <= 599) {
+				if gErr.Code == http.StatusTooManyRequests || (gErr.Code >= http.StatusInternalServerError && gErr.Code <= 599) {
 					slog.ErrorContext(ctx, "Retryable error while creating folder on Drive", slog.Any("error", e.Error()))
 					return e
 				}
@@ -260,7 +261,7 @@ func (u *GoogleDriveUploader) MakeAccesibleToUser(ctx context.Context, ID, userE
 		if err != nil {
 			slog.ErrorContext(ctx, "Error sharing file/folder on Drive", slog.Any("error", err.Error()))
 			if gErr, ok := err.(*googleapi.Error); ok {
-				if gErr.Code == 429 || (gErr.Code >= 500 && gErr.Code <= 599) {
+				if gErr.Code == http.StatusTooManyRequests || (gErr.Code >= http.StatusInternalServerError && gErr.Code <= 599) {
 					slog.ErrorContext(ctx, "Retryable error while sharing file/folder on Drive", slog.Any("error", err.Error()))
 					return err
 				}
