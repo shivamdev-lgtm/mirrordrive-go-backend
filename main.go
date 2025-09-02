@@ -31,6 +31,7 @@ import (
 	"google.golang.org/api/drive/v3"
 	"google.golang.org/api/option"
 
+	"github.com/newrelic/go-agent/v3/integrations/logcontext-v2/logWriter"
 	nrgin "github.com/newrelic/go-agent/v3/integrations/nrgin"
 	"github.com/newrelic/go-agent/v3/newrelic"
 )
@@ -43,8 +44,6 @@ func main() {
 
 	// Ensure yt-dlp and it's dependencies are installed
 	// ytdlp.MustInstall(ctx, nil)
-
-	// Replace the default logger
 
 	var newRelicApp *newrelic.Application
 	env := os.Getenv("ENV")
@@ -75,6 +74,15 @@ func main() {
 			slog.ErrorContext(ctx, "Could not initialize New Relic", slog.Any("error", err.Error()))
 			return
 		}
+
+		writer := logWriter.New(os.Stdout, newRelicApp)
+		logger := slog.New(
+			slog.NewTextHandler(&writer, &slog.HandlerOptions{
+				Level: slog.LevelDebug,
+			}),
+		)
+
+		slog.SetDefault(logger)
 	}
 
 	issuer := os.Getenv("AUTH0_DOMAIN") // must be like: https://TENANT_NAME.auth0.com/
