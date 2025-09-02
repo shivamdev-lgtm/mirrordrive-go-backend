@@ -119,7 +119,7 @@ func NewAria2cDownloader(client *arigo.Client, rootDir string, progressUpdateInt
 		}
 
 		a.progressContexts.Delete(event.GID)
-		slog.DebugContext(state.Context, "Download completed, progress updates stopped", slog.String("gid", event.GID), slog.String("task_id", state.TaskID))
+		slog.DebugContext(state.rootContext, "Download completed, progress updates stopped", slog.String("gid", event.GID), slog.String("task_id", state.TaskID))
 		// Case 2: Normal completion or non-BT download
 		// pass a new context as this current one is cancelled.
 		state.HandlerFunc(state.rootContext, DownloaderEvent{

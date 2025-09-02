@@ -189,22 +189,25 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 
 	eventPath := event.FilePath
 
-	if dbStatus.PostDownloadTask == models.PostDownloadArchive {
-		filePath, err := w.archiveFilePath(ctx, event, dbStatus)
-		if err != nil {
-			return
+	// Do not block downloader thread
+	go func() {
+		if dbStatus.PostDownloadTask == models.PostDownloadArchive {
+			filePath, err := w.archiveFilePath(ctx, event, dbStatus)
+			if err != nil {
+				return
+			}
+
+			eventPath = filePath
+			slog.InfoContext(ctx, "Files archived", slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
 		}
 
-		eventPath = filePath
-		slog.InfoContext(ctx, "Files archived", slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
-	}
+		dbStatus.Status = models.TaskUploading
+		w.dbService.UpdateTask(ctx, dbStatus)
+		w.cacheService.SaveStatus(ctx, dbStatus)
 
-	dbStatus.Status = models.TaskUploading
-	w.dbService.UpdateTask(ctx, dbStatus)
-	w.cacheService.SaveStatus(ctx, dbStatus)
-
-	// Upload in background
-	go w.startUpload(ctx, dbStatus, eventPath)
+		// Upload in background
+		go w.startUpload(ctx, dbStatus, eventPath)
+	}()
 }
 
 func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.DownloaderEvent, status *models.Status) (string, error) {
@@ -214,7 +217,7 @@ func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.Down
 	archiver := NewZipArchiver(3 * time.Second)
 	slog.InfoContext(ctx, "Starting to archive downloaded files", slog.String("source_path", srcPath), slog.String("archive_path", destPath), slog.String("task_id", event.TaskID))
 	err := archiver.ArchiveWithProgress(ctx, srcPath, destPath, func(processedBytes, total int64) {
-		slog.InfoContext(ctx, "Archiving progress", slog.String("task_id", event.TaskID), slog.Int64("bytes_done", processedBytes), slog.Int64("total_bytes", total), slog.Float64("percent_done", float64(processedBytes)/float64(total)*100.0))
+		slog.DebugContext(ctx, "Archiving progress", slog.String("task_id", event.TaskID), slog.Int64("bytes_done", processedBytes), slog.Int64("total_bytes", total), slog.Float64("percent_done", float64(processedBytes)/float64(total)*100.0))
 		status.CompletedLengthInBytes = uint64(processedBytes)
 		status.SizeInBytes = uint64(total)
 		status.SpeedInBytesPerSecond = uint(uint64(processedBytes) / 5) // since progress is reported every 5 seconds

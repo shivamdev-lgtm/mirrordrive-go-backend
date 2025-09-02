@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -90,6 +91,7 @@ func (u *GoogleDriveUploader) uploadToDrive(ctx context.Context, localPath, pare
 
 		createdFolder, err := u.client.Files.Create(dir).SupportsAllDrives(true).Context(ctx).Do()
 		if err != nil {
+			slog.ErrorContext(ctx, "Error creating folder on Drive", slog.Any("error", err.Error()))
 			return "", "", err
 		}
 
@@ -120,6 +122,7 @@ func (u *GoogleDriveUploader) uploadToDrive(ctx context.Context, localPath, pare
 	// Handle single file
 	fileID, err := u.uploadFile(ctx, localPath, parentID, uploadedSoFar, totalSize, onProgress)
 	if err != nil {
+		slog.ErrorContext(ctx, "Error uploading file to Drive", slog.Any("error", err.Error()))
 		return "", "", err
 	}
 	return fileID, fmt.Sprintf("https://drive.google.com/file/d/%s/view", fileID), nil
@@ -142,6 +145,7 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, path, parentID str
 
 	createdFile, err := u.client.Files.Create(fileMeta).SupportsAllDrives(true).Context(ctx).Media(pr).Do()
 	if err != nil {
+		slog.ErrorContext(ctx, "Error uploading file to Drive", slog.Any("error", err.Error()))
 		return "", err
 	}
 
@@ -162,7 +166,7 @@ func (u *GoogleDriveUploader) Upload(ctx context.Context, taskID, filePath strin
 
 	fi, err := os.Stat(filePath)
 	if err != nil {
-		fmt.Println(err)
+		slog.ErrorContext(ctx, "Error stating file/folder", slog.Any("error", err.Error()))
 		return "", "", ErrCouldNotStat
 	}
 	if fi.Mode().IsRegular() {
@@ -177,13 +181,15 @@ func (u *GoogleDriveUploader) Upload(ctx context.Context, taskID, filePath strin
 
 		createdFolder, err := u.client.Files.Create(taskFolder).SupportsAllDrives(true).Context(ctx).Do()
 		if err != nil {
+			slog.ErrorContext(ctx, "Error creating task folder on Drive", slog.Any("error", err.Error()))
 			return "", "", err
 		}
 
 		// Upload file into that folder
 		fileID, err := u.uploadFile(ctx, filePath, createdFolder.Id, &uploadedSoFar, totalSize, progressWrapper)
 		if err != nil {
-			return "", "", ErrUploadFailed
+			slog.ErrorContext(ctx, "Error uploading file to Drive", slog.Any("error", err.Error()))
+			return "", "", err
 		}
 		return fileID, fmt.Sprintf("https://drive.google.com/file/d/%s/view", fileID), nil
 	}
