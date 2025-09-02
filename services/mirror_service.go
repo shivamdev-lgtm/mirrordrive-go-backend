@@ -262,6 +262,8 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 	query := `
 		SELECT 
 			task_id,
+			url,
+			upload_url,
 			COALESCE(download_id, '') AS download_id,
 			COALESCE(upload_id, '') AS upload_id,
 			initiated_by_user_id,
@@ -282,7 +284,7 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 	row := s.db.QueryRowContext(ctx, query, taskID)
 	var status models.Status
 	err := row.Scan(
-		&status.TaskID, &status.DownloadID, &status.UploadID, &status.InitiatedByUserID,
+		&status.TaskID, &status.URL, &status.UploadURL, &status.DownloadID, &status.UploadID, &status.InitiatedByUserID,
 		&status.Name, &status.Path, &status.Status, &status.IsPublic,
 		&status.SizeInBytes, &status.PostDownloadTask,
 		&status.CreatedAtUTC, &status.UpdatedAtUTC,
@@ -303,6 +305,7 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, fil
 		SELECT task_id,
 			COALESCE(download_id, '') AS download_id,
 			COALESCE(upload_id, '') AS upload_id,
+			upload_url,
 			initiated_by_user_id,
 			COALESCE(name, '') AS name,
 			COALESCE(path, '') AS path,
@@ -334,7 +337,7 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, fil
 	for rows.Next() {
 		var s models.Status
 		err := rows.Scan(
-			&s.TaskID, &s.DownloadID, &s.UploadID, &s.InitiatedByUserID,
+			&s.TaskID, &s.DownloadID, &s.UploadID, &s.UploadURL, &s.InitiatedByUserID,
 			&s.Name, &s.Path, &s.Status, &s.IsPublic,
 			&s.SizeInBytes, &s.PostDownloadTask,
 			&s.CreatedAtUTC, &s.UpdatedAtUTC,
@@ -364,9 +367,10 @@ func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) e
 			size_in_bytes = $5,
 			error_message = $6,
 			upload_id = $7,
-			post_download_task = CASE WHEN $8 <> '' THEN $8::post_download_tasks ELSE post_download_task END,
+			upload_url = CASE WHEN $8 <> '' THEN $8 ELSE upload_url END,
+			post_download_task = CASE WHEN $9 <> '' THEN $9::post_download_tasks ELSE post_download_task END,
 			updated_at_utc = NOW()
-		WHERE task_id = $9;
+		WHERE task_id = $10;
 	`
 
 	if _, err := s.db.ExecContext(ctx, query,
@@ -377,6 +381,7 @@ func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) e
 		status.SizeInBytes,
 		status.ErrorMessage,
 		status.UploadID,
+		status.UploadURL,
 		status.PostDownloadTask,
 		status.TaskID,
 	); err != nil {

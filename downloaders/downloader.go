@@ -31,6 +31,8 @@ type DownloadProgress struct {
 	TotalBytes      uint64
 	DownloadedBytes uint64
 	DownloadSpeed   uint // bytes per second
+	SeedCount       uint // only present for BitTorrent downloads
+	PeerCount       uint // only present for BitTorrent downloads
 }
 
 // Handler function for any event

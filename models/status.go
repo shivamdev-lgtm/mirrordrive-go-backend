@@ -35,12 +35,16 @@ var (
 
 type Status struct {
 	TaskID                 string           `json:"task_id,omitempty"`
+	URL                    string           `json:"url"`
 	DownloadID             string           `json:"download_id,omitempty"`
-	UploadID               string           `json:"upload_id,omitempty"` // The google drive ID or any other upload service ID if implemented in future
+	UploadID               string           `json:"upload_id,omitempty"`  // The google drive ID or any other upload service ID if implemented in future
+	UploadURL              string           `json:"upload_url,omitempty"` // The shareable link to the uploaded file/folder
 	InitiatedByUserID      string           `json:"initiated_by_user_id"`
 	CompletedLengthInBytes uint64           `json:"completed_length_bytes,omitempty"`
 	SizeInBytes            uint64           `json:"size_bytes,omitempty"`
 	SpeedInBytesPerSecond  uint             `json:"speed,omitempty"`
+	PeerCount              uint             `json:"peer_count,omitempty"` // BitTorrent specific
+	SeedCount              uint             `json:"seed_count,omitempty"` // BitTorrent specific
 	Name                   string           `json:"name,omitempty"`
 	Path                   string           `json:"-"`
 	IsPublic               bool             `json:"is_public,omitempty"`
@@ -54,12 +58,16 @@ type Status struct {
 func (s Status) ToJSON() map[string]interface{} {
 	return map[string]interface{}{
 		"task_id":                s.TaskID,
+		"url":                    s.URL,
 		"download_id":            s.DownloadID,
 		"upload_id":              s.UploadID,
+		"upload_url":             s.UploadURL,
 		"initiated_by_user_id":   s.InitiatedByUserID,
 		"completed_length_bytes": s.CompletedLengthInBytes,
 		"size_bytes":             s.SizeInBytes,
 		"speed":                  s.SpeedInBytesPerSecond,
+		"peer_count":             s.PeerCount,
+		"seed_count":             s.SeedCount,
 		"name":                   s.Name,
 		"path":                   s.Path,
 		"is_public":              s.IsPublic,
@@ -79,11 +87,17 @@ func (s *Status) ToPartialJSON() map[string]interface{} {
 	if s.TaskID != "" {
 		data["task_id"] = s.TaskID
 	}
+	if s.URL != "" {
+		data["url"] = s.URL
+	}
 	if s.DownloadID != "" {
 		data["download_id"] = s.DownloadID
 	}
 	if s.UploadID != "" {
 		data["upload_id"] = s.UploadID
+	}
+	if s.UploadURL != "" {
+		data["upload_url"] = s.UploadURL
 	}
 	if s.InitiatedByUserID != "" {
 		data["initiated_by_user_id"] = s.InitiatedByUserID
@@ -96,6 +110,12 @@ func (s *Status) ToPartialJSON() map[string]interface{} {
 	}
 	if s.SpeedInBytesPerSecond != 0 {
 		data["speed"] = s.SpeedInBytesPerSecond
+	}
+	if s.PeerCount != 0 {
+		data["peer_count"] = s.PeerCount
+	}
+	if s.SeedCount != 0 {
+		data["seed_count"] = s.SeedCount
 	}
 	if s.Name != "" {
 		data["name"] = s.Name
@@ -129,9 +149,21 @@ func NewStatusFromJSON(data map[string]string) (*Status, error) {
 	var status Status
 
 	status.TaskID = data["task_id"]
+	status.URL = data["url"]
 	status.DownloadID = data["download_id"]
 	status.UploadID = data["upload_id"]
+	status.UploadURL = data["upload_url"]
 	status.InitiatedByUserID = data["initiated_by_user_id"]
+	if peers, err := strconv.ParseUint(data["peer_count"], 10, 32); err != nil {
+		status.PeerCount = 0
+	} else {
+		status.PeerCount = uint(peers)
+	}
+	if seeds, err := strconv.ParseUint(data["seed_count"], 10, 32); err != nil {
+		status.SeedCount = 0
+	} else {
+		status.SeedCount = uint(seeds)
+	}
 	status.Name = data["name"]
 	status.Path = data["path"]
 	status.Status = TaskStatus(data["status"])

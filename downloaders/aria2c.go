@@ -235,6 +235,8 @@ func (a *Aria2cDownloader) startProgressNotifications(gid string) {
 					TotalBytes:      uint64(status.TotalLength),
 					DownloadedBytes: uint64(status.CompletedLength),
 					DownloadSpeed:   status.DownloadSpeed,
+					SeedCount:       status.NumSeeders,
+					PeerCount:       status.Connections,
 				},
 			})
 		}

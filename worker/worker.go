@@ -137,6 +137,8 @@ func (w *TaskWorker) onDownloadProgress(ctx context.Context, event downloaders.D
 	status.CompletedLengthInBytes = event.DownloadedBytes
 	status.SizeInBytes = event.TotalBytes
 	status.SpeedInBytesPerSecond = event.DownloadSpeed
+	status.PeerCount = event.PeerCount
+	status.SeedCount = event.SeedCount
 
 	w.dbService.UpdateTask(ctx, status)
 	w.cacheService.SaveStatus(ctx, status)
@@ -313,7 +315,7 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 	lastUploaded := int64(0)
 	// defer os.RemoveAll(filePath)
 
-	uploadID, _, err := w.uploader.Upload(ctx, status.TaskID, filePath, int64(status.SizeInBytes), func(uploadedBytes, percentage int64) {
+	uploadID, uploadURL, err := w.uploader.Upload(ctx, status.TaskID, filePath, int64(status.SizeInBytes), func(uploadedBytes, percentage int64) {
 		status.CompletedLengthInBytes = uint64(uploadedBytes)
 		status.Status = models.TaskUploading
 		status.SpeedInBytesPerSecond = uint(uploadedBytes-lastUploaded) / (uint(time.Since(lastUpdated).Seconds()) + 1)
@@ -338,6 +340,7 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 	status.Status = models.TaskCompleted
 	status.SpeedInBytesPerSecond = 0
 	status.UploadID = uploadID
+	status.UploadURL = uploadURL
 
 	go func(status models.Status) {
 		w.dbService.UpdateTask(ctx, &status)
