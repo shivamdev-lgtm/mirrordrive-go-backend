@@ -30,6 +30,9 @@ import (
 
 	"google.golang.org/api/drive/v3"
 	"google.golang.org/api/option"
+
+	nrgin "github.com/newrelic/go-agent/v3/integrations/nrgin"
+	"github.com/newrelic/go-agent/v3/newrelic"
 )
 
 var (
@@ -43,8 +46,10 @@ func main() {
 
 	// Replace the default logger
 
+	var newRelicApp *newrelic.Application
 	env := os.Getenv("ENV")
-	if env == "" || env == "dev" {
+	switch env {
+	case "", "dev":
 		logger := slog.New(
 			slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 				Level: slog.LevelDebug,
@@ -55,6 +60,20 @@ func main() {
 
 		if err := godotenv.Load(".env.local"); err != nil {
 			slog.Warn("Error loading .env file")
+		}
+	case "prod":
+		newRelicAppName := os.Getenv("NEW_RELIC_APP_NAME")
+		newRelicLicenseKey := os.Getenv("NEW_RELIC_LICENSE_KEY")
+
+		var err error
+		newRelicApp, err = newrelic.NewApplication(
+			newrelic.ConfigAppName(newRelicAppName),
+			newrelic.ConfigLicense(newRelicLicenseKey),
+			newrelic.ConfigAppLogForwardingEnabled(true),
+		)
+		if err != nil {
+			slog.ErrorContext(ctx, "Could not initialize New Relic", slog.Any("error", err.Error()))
+			return
 		}
 	}
 
@@ -136,6 +155,9 @@ func main() {
 	}
 
 	server := gin.Default()
+	if newRelicApp != nil {
+		server.Use(nrgin.Middleware(newRelicApp))
+	}
 	// CORS configuration
 	server.Use(cors.New(cors.Config{
 		AllowOrigins:     []string{"*"},
