@@ -1,7 +1,9 @@
 package uploaders
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"math/rand"
 	"time"
@@ -16,6 +18,7 @@ func (e backoffPermanentError) Unwrap() error { return e.Err }
 
 // retryWithExponentialBackoff runs callback with exponential backoff and jitter.
 func retryWithExponentialBackoff(
+	ctx context.Context,
 	callback func() error,
 	maxRetries int,
 	baseDelay, maxDelay time.Duration,
@@ -44,5 +47,7 @@ func retryWithExponentialBackoff(
 		jitter := backoff * (0.5 + rand.Float64())
 		time.Sleep(time.Duration(jitter))
 	}
+
+	slog.ErrorContext(ctx, "Too many errors, giving up! Exceeded allowed retries", slog.Any("error", err.Error()))
 	return err
 }
