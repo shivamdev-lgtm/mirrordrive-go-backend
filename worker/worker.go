@@ -196,6 +196,12 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 		if status.PostDownloadTask == models.PostDownloadArchive {
 			filePath, err := w.archiveFilePath(ctx, event, &status)
 			if err != nil {
+				slog.ErrorContext(ctx, "Error archiving file", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
+				status.Status = models.TaskFailed
+				status.ErrorMessage = err.Error()
+				status.SpeedInBytesPerSecond = 0
+				w.dbService.UpdateTask(ctx, &status)
+				w.cacheService.SaveStatus(ctx, &status)
 				return
 			}
 
@@ -208,7 +214,7 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 		w.cacheService.SaveStatus(ctx, &status)
 
 		// Upload in background
-		go w.startUpload(ctx, &status, eventPath)
+		w.startUpload(ctx, &status, eventPath)
 	}(ctx, event, *dbStatus)
 }
 
@@ -216,14 +222,18 @@ func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.Down
 	destPath := path.Join(event.FilePath, status.Name) + ".zip"
 	srcPath := path.Join(event.FilePath, status.Name)
 
-	archiver := NewZipArchiver(3 * time.Second)
 	slog.InfoContext(ctx, "Starting to archive downloaded files", slog.String("source_path", srcPath), slog.String("archive_path", destPath), slog.String("task_id", event.TaskID))
+	lastProcessedBytes := int64(0)
+
+	archiver := NewZipArchiver(3 * time.Second)
 	err := archiver.ArchiveWithProgress(ctx, srcPath, destPath, func(processedBytes, total int64) {
 		slog.DebugContext(ctx, "Archiving progress", slog.String("task_id", event.TaskID), slog.Int64("bytes_done", processedBytes), slog.Int64("total_bytes", total), slog.Float64("percent_done", float64(processedBytes)/float64(total)*100.0))
 		status.CompletedLengthInBytes = uint64(processedBytes)
 		status.SizeInBytes = uint64(total)
-		status.SpeedInBytesPerSecond = uint(uint64(processedBytes) / 5) // since progress is reported every 5 seconds
+		status.SpeedInBytesPerSecond = uint(uint64(processedBytes-lastProcessedBytes) / 3) // since progress is reported every 3 seconds
 		status.Status = models.TaskArchiving
+
+		lastProcessedBytes = processedBytes
 		w.cacheService.SaveStatus(ctx, status)
 	})
 	if err != nil {
@@ -313,7 +323,7 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 
 	lastUpdated := time.Now()
 	lastUploaded := int64(0)
-	// defer os.RemoveAll(filePath)
+	defer os.RemoveAll(filePath)
 
 	uploadID, uploadURL, err := w.uploader.Upload(ctx, status.TaskID, filePath, int64(status.SizeInBytes), func(uploadedBytes, percentage int64) {
 		status.CompletedLengthInBytes = uint64(uploadedBytes)

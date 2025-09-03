@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -145,12 +146,22 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, path, parentID str
 			Create(fileMeta).
 			SupportsAllDrives(true).
 			Context(ctx).
-			Media(pr).
+			Media(pr, googleapi.ChunkSize(50*1024*1024)).
 			Do()
 		if e != nil {
 			// Retry only on 429 or 5xx
 			if gErr, ok := e.(*googleapi.Error); ok {
-				if gErr.Code == http.StatusTooManyRequests || (gErr.Code >= http.StatusInternalServerError && gErr.Code <= 599) {
+				if gErr.Code == http.StatusTooManyRequests {
+					if retryAfter := gErr.Header.Get("Retry-After"); retryAfter != "" {
+						slog.InfoContext(ctx, "Received 429 with Retry-After header while uploading file to Drive", slog.String("retry_after", retryAfter))
+						if waitSec, parseErr := strconv.Atoi(retryAfter); parseErr == nil {
+							time.Sleep(time.Duration(waitSec) * time.Second)
+						}
+					}
+
+					return e
+				}
+				if gErr.Code >= http.StatusInternalServerError && gErr.Code <= 599 {
 					slog.ErrorContext(ctx, "Retryable error while uploading file to Drive", slog.Any("error", e.Error()))
 					return e
 				}
