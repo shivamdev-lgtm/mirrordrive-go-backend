@@ -18,8 +18,8 @@ import (
 
 const (
 	GoogleDriveFolderMimeType = "application/vnd.google-apps.folder"
-	GoogleDriveFolderURL =  "https://drive.google.com/drive/folders/%s"
-	GoogleDriveFileURL =  "https://drive.google.com/file/d/%s/view" 
+	GoogleDriveFolderURL      = "https://drive.google.com/drive/folders/%s"
+	GoogleDriveFileURL        = "https://drive.google.com/file/d/%s/view"
 )
 
 type Uploader interface {
@@ -124,12 +124,10 @@ func (u *GoogleDriveUploader) uploadFile(
 
 	err = retryWithExponentialBackoff(func() error {
 		var e error
-
 		call := u.client.Files.
 			Create(fileMeta).
 			SupportsAllDrives(true).
-			Context(ctx).
-			Media(f, googleapi.ChunkSize(50*1024*1024)). // resumable upload
+			ResumableMedia(ctx, f, 50*1024*1024, ""). // resumable upload
 			ProgressUpdater(func(current, total int64) {
 				delta := current - atomic.LoadInt64(uploadedSoFar)
 				if delta > 0 {
