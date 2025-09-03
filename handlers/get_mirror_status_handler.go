@@ -23,6 +23,12 @@ func (h *RequestHandler) GetMirrorStatusHandler(c *gin.Context) {
 		return
 	}
 
+	if c.GetHeader("Accept") != "text/event-stream" {
+		// Regular HTTP request, return JSON
+		c.JSON(http.StatusOK, status)
+		return
+	}
+
 	h.startSSEConnection(c)
 
 	// If task is already completed/failed/cancelled or has an error, send a single SSE event
