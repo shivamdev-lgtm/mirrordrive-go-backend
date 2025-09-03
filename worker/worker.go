@@ -209,7 +209,6 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 			slog.InfoContext(ctx, "Files archived", slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
 		}
 
-		status.Status = models.TaskUploading
 		w.dbService.UpdateTask(ctx, &status)
 		w.cacheService.SaveStatus(ctx, &status)
 

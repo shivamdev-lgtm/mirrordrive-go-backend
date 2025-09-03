@@ -118,7 +118,7 @@ func (u *GoogleDriveUploader) Upload(ctx context.Context, taskID, filePath strin
 		uploadedSoFar += uploaded
 
 		if onProgress != nil {
-			onProgress(uploaded)
+			onProgress(uploadedSoFar)
 		}
 	}
 
