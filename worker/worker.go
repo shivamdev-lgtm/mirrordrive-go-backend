@@ -224,16 +224,18 @@ func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.Down
 
 	slog.InfoContext(ctx, "Starting to archive downloaded files", slog.String("source_path", srcPath), slog.String("archive_path", destPath), slog.String("task_id", event.TaskID))
 	lastProcessedBytes := int64(0)
+	lastProgressUpdated := time.Now()
 
 	archiver := NewZipArchiver(3 * time.Second)
 	err := archiver.ArchiveWithProgress(ctx, srcPath, destPath, func(processedBytes, total int64) {
 		slog.DebugContext(ctx, "Archiving progress", slog.String("task_id", event.TaskID), slog.Int64("bytes_done", processedBytes), slog.Int64("total_bytes", total), slog.Float64("percent_done", float64(processedBytes)/float64(total)*100.0))
 		status.CompletedLengthInBytes = uint64(processedBytes)
 		status.SizeInBytes = uint64(total)
-		status.SpeedInBytesPerSecond = uint(uint64(processedBytes-lastProcessedBytes) / 3) // since progress is reported every 3 seconds
+		status.SpeedInBytesPerSecond = uint(uint64(processedBytes-lastProcessedBytes) / uint64(time.Since(lastProgressUpdated).Seconds())) // since progress is reported every 3 seconds
 		status.Status = models.TaskArchiving
 
 		lastProcessedBytes = processedBytes
+		lastProgressUpdated = time.Now()
 		w.cacheService.SaveStatus(ctx, status)
 	})
 	if err != nil {
@@ -325,7 +327,7 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 	lastUploaded := int64(0)
 	defer os.RemoveAll(filePath)
 
-	uploadID, uploadURL, err := w.uploader.Upload(ctx, status.TaskID, filePath, int64(status.SizeInBytes), func(uploadedBytes, percentage int64) {
+	uploadID, uploadURL, err := w.uploader.Upload(ctx, status.TaskID, filePath, func(uploadedBytes int64) {
 		status.CompletedLengthInBytes = uint64(uploadedBytes)
 		status.Status = models.TaskUploading
 		status.SpeedInBytesPerSecond = uint(uploadedBytes-lastUploaded) / (uint(time.Since(lastUpdated).Seconds()) + 1)

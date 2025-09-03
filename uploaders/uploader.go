@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,10 +16,14 @@ import (
 	"google.golang.org/api/googleapi"
 )
 
-const GoogleDriveFolderMimeType = "application/vnd.google-apps.folder"
+const (
+	GoogleDriveFolderMimeType = "application/vnd.google-apps.folder"
+	GoogleDriveFolderURL =  "https://drive.google.com/drive/folders/%s"
+	GoogleDriveFileURL =  "https://drive.google.com/file/d/%s/view" 
+)
 
 type Uploader interface {
-	Upload(ctx context.Context, taskID, filePath string, totalSize int64, onProgress func(uploaded_bytes, percentage int64)) (string, string, error)
+	Upload(ctx context.Context, taskID, filePath string, onProgress func(uploaded_bytes int64)) (string, string, error)
 	MakeAccesibleToUser(ctx context.Context, ID, userEmail string) error
 	Delete(fileID string) error
 	CancelUpload(fileID string) error
@@ -46,40 +49,16 @@ var (
 	ErrCouldNotOpen    = errors.New("could not open file")
 )
 
-// ProgressReader now updates a *shared* uploadedSoFar counter
-type ProgressReader struct {
-	reader        io.Reader
-	uploadedSoFar *int64
-	totalSize     int64
-	onProgress    func(uploadedSoFar, total int64)
-}
-
-func NewProgressReader(r io.Reader, uploadedSoFar *int64, totalSize int64, onProgress func(uploadedSoFar, total int64)) *ProgressReader {
-	return &ProgressReader{
-		reader:        r,
-		uploadedSoFar: uploadedSoFar,
-		totalSize:     totalSize,
-		onProgress:    onProgress,
-	}
-}
-
-func (pr *ProgressReader) Read(p []byte) (int, error) {
-	n, err := pr.reader.Read(p)
-	if n > 0 {
-		// Update global uploadedSoFar atomically
-		newVal := atomic.AddInt64(pr.uploadedSoFar, int64(n))
-		if pr.onProgress != nil {
-			pr.onProgress(newVal, pr.totalSize)
-		}
-	}
-	return n, err
-}
-
 // UploadToDrive uploads a file or folder recursively to Google Drive.
-func (u *GoogleDriveUploader) uploadToDrive(ctx context.Context, localPath, parentID string, uploadedSoFar *int64, totalSize int64, onProgress func(uploadedSoFar, total int64)) (string, string, error) {
+func (u *GoogleDriveUploader) uploadToDrive(
+	ctx context.Context,
+	localPath, parentID string,
+	uploadedSoFar *int64,
+	onProgress func(uploadedSoFar int64),
+) (string, error) {
 	info, err := os.Stat(localPath)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 
 	if info.IsDir() {
@@ -87,43 +66,47 @@ func (u *GoogleDriveUploader) uploadToDrive(ctx context.Context, localPath, pare
 		createdFolder, err := u.createFolder(ctx, info.Name(), parentID)
 		if err != nil {
 			slog.ErrorContext(ctx, "Error creating folder on Drive", slog.Any("error", err.Error()))
-			return "", "", err
+			return "", err
 		}
 
-		// Walk all children
 		entries, err := os.ReadDir(localPath)
 		if err != nil {
-			return "", "", err
+			return "", err
 		}
 
 		for _, entry := range entries {
 			childPath := filepath.Join(localPath, entry.Name())
 			if entry.IsDir() {
-				_, _, err := u.uploadToDrive(ctx, childPath, createdFolder.Id, uploadedSoFar, totalSize, onProgress)
+				_, err := u.uploadToDrive(ctx, childPath, createdFolder.Id, uploadedSoFar, onProgress)
 				if err != nil {
-					return "", "", err
+					return "", err
 				}
 			} else {
-				_, err := u.uploadFile(ctx, childPath, createdFolder.Id, uploadedSoFar, totalSize, onProgress)
+				_, err := u.uploadFile(ctx, childPath, createdFolder.Id, uploadedSoFar, onProgress)
 				if err != nil {
-					return "", "", err
+					return "", err
 				}
 			}
 		}
 
-		return createdFolder.Id, fmt.Sprintf("https://drive.google.com/drive/folders/%s", createdFolder.Id), nil
+		return createdFolder.Id, nil
 	}
 
 	// Handle single file
-	fileID, err := u.uploadFile(ctx, localPath, parentID, uploadedSoFar, totalSize, onProgress)
+	fileID, err := u.uploadFile(ctx, localPath, parentID, uploadedSoFar, onProgress)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error uploading file to Drive", slog.Any("error", err.Error()))
-		return "", "", err
+		return "", err
 	}
-	return fileID, fmt.Sprintf("https://drive.google.com/file/d/%s/view", fileID), nil
+	return fileID, nil
 }
 
-func (u *GoogleDriveUploader) uploadFile(ctx context.Context, path, parentID string, uploadedSoFar *int64, totalSize int64, onProgress func(uploadedSoFar, total int64)) (string, error) {
+func (u *GoogleDriveUploader) uploadFile(
+	ctx context.Context,
+	path, parentID string,
+	uploadedSoFar *int64,
+	onProgress func(uploadedSoFar int64),
+) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -131,7 +114,6 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, path, parentID str
 	defer f.Close()
 
 	info, _ := f.Stat()
-	pr := NewProgressReader(f, uploadedSoFar, totalSize, onProgress)
 
 	fileMeta := &drive.File{Name: info.Name()}
 	if parentID != "" {
@@ -142,25 +124,37 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, path, parentID str
 
 	err = retryWithExponentialBackoff(func() error {
 		var e error
-		createdFile, e = u.client.Files.
+
+		call := u.client.Files.
 			Create(fileMeta).
 			SupportsAllDrives(true).
 			Context(ctx).
-			Media(pr, googleapi.ChunkSize(50*1024*1024)).
-			Do()
+			Media(f, googleapi.ChunkSize(50*1024*1024)). // resumable upload
+			ProgressUpdater(func(current, total int64) {
+				delta := current - atomic.LoadInt64(uploadedSoFar)
+				if delta > 0 {
+					newVal := atomic.AddInt64(uploadedSoFar, delta)
+					if onProgress != nil {
+						onProgress(newVal)
+					}
+				}
+			})
+
+		createdFile, e = call.Do()
 		if e != nil {
-			// Retry only on 429 or 5xx
 			if gErr, ok := e.(*googleapi.Error); ok {
+				// Retry on 429 (Too Many Requests)
 				if gErr.Code == http.StatusTooManyRequests {
 					if retryAfter := gErr.Header.Get("Retry-After"); retryAfter != "" {
-						slog.InfoContext(ctx, "Received 429 with Retry-After header while uploading file to Drive", slog.String("retry_after", retryAfter))
+						slog.InfoContext(ctx, "Received 429 with Retry-After header while uploading file to Drive",
+							slog.String("retry_after", retryAfter))
 						if waitSec, parseErr := strconv.Atoi(retryAfter); parseErr == nil {
 							time.Sleep(time.Duration(waitSec) * time.Second)
 						}
 					}
-
 					return e
 				}
+				// Retry on 5xx
 				if gErr.Code >= http.StatusInternalServerError && gErr.Code <= 599 {
 					slog.ErrorContext(ctx, "Retryable error while uploading file to Drive", slog.Any("error", e.Error()))
 					return e
@@ -168,9 +162,9 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, path, parentID str
 			}
 
 			slog.ErrorContext(ctx, "Non-retryable error while uploading file to Drive! Stopping", slog.Any("error", e.Error()))
-			// Fail immediately for other errors (auth, 4xx, etc.)
 			return backoffPermanentError{e}
 		}
+
 		return nil
 	}, 5, 500*time.Millisecond, 30*time.Second)
 
@@ -224,40 +218,40 @@ func (u *GoogleDriveUploader) createFolder(ctx context.Context, name string, par
 	return createdFolder, nil
 }
 
-func (u *GoogleDriveUploader) Upload(ctx context.Context, taskID, filePath string, totalSize int64, onProgress func(uploaded_bytes, percentage int64)) (string, string, error) {
+func (u *GoogleDriveUploader) Upload(
+	ctx context.Context,
+	taskID, filePath string,
+	onProgress func(uploadedSoFar int64),
+) (string, string, error) {
 	var uploadedSoFar int64 = 0
-
-	// Wrap the callback to include percentage
-	progressWrapper := func(uploaded, total int64) {
-		if total > 0 {
-			onProgress(uploaded, (uploaded*100)/total)
-		} else {
-			onProgress(uploaded, 0)
-		}
-	}
 
 	fi, err := os.Stat(filePath)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error stating file/folder", slog.Any("error", err.Error()))
 		return "", "", ErrCouldNotStat
 	}
+
 	if fi.Mode().IsRegular() {
+		// Create a folder named after taskID
 		createdFolder, err := u.createFolder(ctx, taskID, u.rootFolderID)
 		if err != nil {
 			slog.ErrorContext(ctx, "Error creating task folder on Drive", slog.Any("error", err.Error()))
 			return "", "", err
 		}
 
-		// Upload file into that folder
-		fileID, err := u.uploadFile(ctx, filePath, createdFolder.Id, &uploadedSoFar, totalSize, progressWrapper)
+		// Upload the single file into that folder
+		fileID, err := u.uploadFile(ctx, filePath, createdFolder.Id, &uploadedSoFar, onProgress)
 		if err != nil {
 			slog.ErrorContext(ctx, "Error uploading file to Drive", slog.Any("error", err.Error()))
 			return "", "", err
 		}
-		return fileID, fmt.Sprintf("https://drive.google.com/file/d/%s/view", fileID), nil
+		return fileID, fmt.Sprintf(GoogleDriveFileURL, fileID), nil
 	}
 
-	return u.uploadToDrive(ctx, filePath, u.rootFolderID, &uploadedSoFar, totalSize, progressWrapper)
+	// Folder upload
+	uploadID, err := u.uploadToDrive(ctx, filePath, u.rootFolderID, &uploadedSoFar, onProgress)
+
+	return uploadID, fmt.Sprintf(GoogleDriveFolderURL, uploadID), err
 }
 
 func (u *GoogleDriveUploader) MakeAccesibleToUser(ctx context.Context, ID, userEmail string) error {
