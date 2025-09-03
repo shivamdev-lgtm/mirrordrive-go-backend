@@ -152,6 +152,8 @@ func (u *GoogleDriveUploader) uploadFile(
 							time.Sleep(time.Duration(waitSec) * time.Second)
 						}
 					}
+
+					slog.InfoContext(ctx, "Retryable error while uploading file to Drive", slog.Any("error", e.Error()))
 					return e
 				}
 				// Retry on 5xx
