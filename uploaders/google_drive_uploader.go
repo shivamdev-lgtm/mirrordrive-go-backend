@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/api/drive/v3"
@@ -145,6 +146,10 @@ func (u *GoogleDriveUploader) Upload(ctx context.Context, taskID, filePath strin
 	}
 
 	folder, err := u.uploadFolder(ctx, filePath, u.rootFolderID, onProgressInternal)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error uploading folder to Drive", slog.Any("error", err.Error()))
+		return "", "", err
+	}
 
 	return folder.Id, fmt.Sprintf(GoogleDriveFolderURL, folder.Id), err
 }
@@ -176,10 +181,11 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, localPath, parentI
 
 	for {
 		slog.InfoContext(ctx, "Uploading chunk", slog.String("file", localPath), slog.Int64("uploaded", uploaded), slog.Int64("total", total))
+		file.Seek(uploaded, io.SeekStart)
 		n, readErr := file.Read(buf)
 		if n > 0 {
 			chunk := bytes.NewReader(buf[:n])
-			status, driveFile, err := u.uploadChunk(ctx, uri, uploaded, chunk, int64(n), total)
+			status, nextChunkIndex, driveFile, err := u.uploadChunk(ctx, uri, uploaded, chunk, int64(n), total)
 			if err != nil {
 				return nil, err
 			}
@@ -190,6 +196,8 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, localPath, parentI
 			if onProgress != nil {
 				onProgress(int64(n))
 			}
+
+			uploaded = nextChunkIndex
 		}
 		if readErr == io.EOF {
 			break
@@ -242,8 +250,9 @@ func (u *GoogleDriveUploader) startResumableUpload(ctx context.Context, meta *dr
 }
 
 // uploadChunk sends a chunk of data to the resumable session with retries.
-func (u *GoogleDriveUploader) uploadChunk(ctx context.Context, uri string, start int64, chunk io.Reader, size, total int64) (int, *drive.File, error) {
+func (u *GoogleDriveUploader) uploadChunk(ctx context.Context, uri string, start int64, chunk io.Reader, size, total int64) (int, int64, *drive.File, error) {
 	var status int
+	nextChunkIndex := int64(0)
 
 	var driveFile drive.File
 	err := retryWithExponentialBackoff(ctx, func() error {
@@ -261,6 +270,10 @@ func (u *GoogleDriveUploader) uploadChunk(ctx context.Context, uri string, start
 		if res.StatusCode == statusResumeIncomplete {
 			res.Body.Close()
 			status = res.StatusCode
+			nextChunkIndex, err = strconv.ParseInt(strings.Split(res.Header.Get("Range"), "-")[1], 10, 64)
+			if err != nil {
+				nextChunkIndex = int64(end + 1)
+			}
 			return nil
 		}
 		if res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated {
@@ -275,7 +288,7 @@ func (u *GoogleDriveUploader) uploadChunk(ctx context.Context, uri string, start
 		return fmt.Errorf("upload failed: %s", res.Status)
 	}, 5, 1*time.Second, 30*time.Second)
 
-	return status, &driveFile, err
+	return status, nextChunkIndex, &driveFile, err
 }
 
 // createDriveFolder makes a folder on Drive.
