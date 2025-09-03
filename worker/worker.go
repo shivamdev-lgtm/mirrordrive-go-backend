@@ -231,7 +231,10 @@ func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.Down
 		slog.DebugContext(ctx, "Archiving progress", slog.String("task_id", event.TaskID), slog.Int64("bytes_done", processedBytes), slog.Int64("total_bytes", total), slog.Float64("percent_done", float64(processedBytes)/float64(total)*100.0))
 		status.CompletedLengthInBytes = uint64(processedBytes)
 		status.SizeInBytes = uint64(total)
-		status.SpeedInBytesPerSecond = uint(uint64(processedBytes-lastProcessedBytes) / uint64(time.Since(lastProgressUpdated).Seconds())) // since progress is reported every 3 seconds
+		timePassed := uint64(time.Since(lastProgressUpdated).Seconds())
+		if timePassed != 0 {
+			status.SpeedInBytesPerSecond = uint(uint64(processedBytes-lastProcessedBytes) / timePassed)
+		}
 		status.Status = models.TaskArchiving
 
 		lastProcessedBytes = processedBytes

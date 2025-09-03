@@ -127,7 +127,7 @@ func (u *GoogleDriveUploader) uploadFile(
 		call := u.client.Files.
 			Create(fileMeta).
 			SupportsAllDrives(true).
-			ResumableMedia(ctx, f, 50*1024*1024, ""). // resumable upload
+			ResumableMedia(ctx, f, info.Size(), ""). // resumable upload
 			ProgressUpdater(func(current, total int64) {
 				delta := current - atomic.LoadInt64(uploadedSoFar)
 				if delta > 0 {
