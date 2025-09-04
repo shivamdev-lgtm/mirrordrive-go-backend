@@ -146,6 +146,7 @@ func (w *TaskWorker) onDownloadProgress(ctx context.Context, event downloaders.D
 	status.SpeedInBytesPerSecond = event.DownloadSpeed
 	status.PeerCount = event.PeerCount
 	status.SeedCount = event.SeedCount
+	status.Status = models.TaskDownloading
 
 	w.dbService.UpdateTask(ctx, status)
 	w.cacheService.SaveStatus(ctx, status)
@@ -236,7 +237,8 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 			slog.ErrorContext(ctx, "Could not make the upload accessible to user", slog.String("user_id", status.InitiatedByUserID), slog.String("task_id", status.TaskID), slog.Any("error", err))
 		}
 
-		frontendTaskURL, err := url.JoinPath(w.commonAppData.FrontendBaseURL, fmt.Sprintf(models.EmailFrontendTaskDetailsPath, status.TaskID)); if err != nil {
+		frontendTaskURL, err := url.JoinPath(w.commonAppData.FrontendBaseURL, fmt.Sprintf(models.EmailFrontendTaskDetailsPath, status.TaskID))
+		if err != nil {
 			slog.ErrorContext(ctx, "Could not create frontend task URL", slog.String("frontend_base_url", w.commonAppData.FrontendBaseURL), slog.String("task_id", status.TaskID), slog.Any("error", err))
 			frontendTaskURL = w.commonAppData.FrontendBaseURL // still send email with base URL
 		}
