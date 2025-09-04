@@ -157,6 +157,14 @@ func main() {
 	defer db.Close()
 	dbSerivce := services.NewMirrorService(db)
 
+	// Mark any tasks that were in-progress as failed (these were interrupted due to server restart/crash)
+	// TODO: Implement retries if possible after restart
+	err = dbSerivce.MarkStaleTasksAsFailed(ctx)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error marking stale tasks as failed", slog.Any("error", err.Error()))
+		return
+	}
+
 	client, err := newDriveClient(ctx, "credentials.json")
 	if err != nil {
 		slog.ErrorContext(ctx, "Unable to create Drive client", slog.Any("error", err.Error()))

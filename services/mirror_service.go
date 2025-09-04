@@ -26,6 +26,7 @@ type Service interface {
 	GetTasksByUserID(ctx context.Context, userID string, filters []models.TaskStatus) ([]*models.Status, error)
 	UpdateTask(ctx context.Context, status *models.Status) error
 	GetUploadIDByDownloadURL(ctx context.Context, url string) (string, error)
+	MarkStaleTasksAsFailed(ctx context.Context) error
 }
 
 type MirrorService struct {
@@ -408,4 +409,20 @@ func (s *MirrorService) GetUploadIDByDownloadURL(ctx context.Context, url string
 	}
 
 	return uploadID, nil
+}
+
+func (s *MirrorService) MarkStaleTasksAsFailed(ctx context.Context) error {
+	query := `
+		UPDATE tasks
+		SET status = 'failed',
+			error_message = 'Server restarted during processing',
+			updated_at_utc = NOW()
+		WHERE status <> 'completed' AND status <> 'failed';
+	`
+	_, err := s.db.ExecContext(ctx, query)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error marking stale tasks as failed", slog.Any("error", err.Error()))
+		return err
+	}
+	return nil
 }
