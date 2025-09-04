@@ -2,13 +2,18 @@ package handlers
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shivamdev-lgtm/go-mirror/models"
 )
 
 func (h *RequestHandler) GetMirrorsByUser(c *gin.Context) {
+	var query models.GetAllMirrorsQueryParams
+
+	if err := c.ShouldBindQuery(&query); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid query parameters"})
+		return
+	}
 	authID, err := h.getAuthenticatedUserID(c)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get authenticated user ID"})
@@ -21,15 +26,7 @@ func (h *RequestHandler) GetMirrorsByUser(c *gin.Context) {
 		return
 	}
 
-	statusQuery := c.Query("status")
-	var statuses []models.TaskStatus
-	if statusQuery != "" {
-		for _, s := range strings.Split(statusQuery, ",") {
-			statuses = append(statuses, models.TaskStatus(strings.TrimSpace(s)))
-		}
-	}
-
-	mirrors, err := h.dbService.GetTasksByUserID(c, userID, statuses)
+	mirrors, err := h.dbService.GetTasksByUserID(c, userID, &query)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch mirrors"})
 		return

@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/lib/pq"
 	"github.com/shivamdev-lgtm/go-mirror/models"
@@ -23,7 +25,7 @@ type Service interface {
 	// Task related methods
 	InsertTask(ctx context.Context, status *models.Task) error
 	GetTaskStatusByID(ctx context.Context, taskID string) (*models.Status, error)
-	GetTasksByUserID(ctx context.Context, userID string, filters []models.TaskStatus) ([]*models.Status, error)
+	GetTasksByUserID(ctx context.Context, userID string, filters *models.GetAllMirrorsQueryParams) ([]*models.Status, error)
 	UpdateTask(ctx context.Context, status *models.Status) error
 	GetUploadIDByDownloadURL(ctx context.Context, url string) (string, error)
 	MarkStaleTasksAsFailed(ctx context.Context) error
@@ -294,32 +296,70 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 	return &status, nil
 }
 
-func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, filters []models.TaskStatus) ([]*models.Status, error) {
+func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, filters *models.GetAllMirrorsQueryParams) ([]*models.Status, error) {
 	query := `
 		SELECT task_id,
-			COALESCE(download_id, '') AS download_id,
 			COALESCE(upload_id, '') AS upload_id,
 			upload_url,
-			initiated_by_user_id,
 			COALESCE(name, '') AS name,
-			COALESCE(path, '') AS path,
 			status,
 			is_public,
 			COALESCE(size_in_bytes, 0) AS size_in_bytes,
 			post_download_task,
 			created_at_utc,
 			COALESCE(updated_at_utc, created_at_utc) AS updated_at_utc
-		FROM tasks
-		WHERE initiated_by_user_id = $1
+		FROM
+			tasks
+		WHERE
+			initiated_by_user_id = $1
 	`
-	args := []interface{}{userID}
-
-	// Add OR filter for statuses if provided
-	if len(filters) > 0 {
-		query += ` AND status = ANY($2)`
-		args = append(args, pq.Array(filters))
+	var statuses []models.TaskStatus
+	if filters.Status != "" {
+		for _, s := range strings.Split(filters.Status, ",") {
+			statuses = append(statuses, models.TaskStatus(strings.TrimSpace(s)))
+		}
 	}
 
+	if filters.Page == 0 {
+		filters.Page = 1
+	}
+
+	if filters.Limit == 0 {
+		filters.Limit = 10
+	}
+
+	args := []interface{}{userID, filters.Limit, (filters.Page - 1) * filters.Limit}
+
+	// Add OR filter for statuses if provided
+	if len(statuses) > 0 {
+		query += ` AND status = ANY($4)`
+		args = append(args, pq.Array(statuses))
+	}
+
+	dir := strings.ToUpper(filters.Order) // Already validated by binding but just to be safe
+	if dir != "ASC" && dir != "DESC" {
+		dir = "DESC"
+	}
+
+	switch filters.OrderBy {
+	// filters.Order is already sanitized to be either "asc" or "desc"
+	case models.OrderByCreatedAtUTC:
+		query += fmt.Sprintf(` ORDER BY created_at_utc %s, task_id`, dir)
+	case models.OrderByUpdatedAtUTC:
+		query += fmt.Sprintf(` ORDER BY updated_at_utc %s, task_id`, dir)
+	case models.OrderByStatus:
+		query += fmt.Sprintf(` ORDER BY status %s, task_id`, dir)
+	case models.OrderByPostDownload:
+		query += fmt.Sprintf(` ORDER BY post_download_task %s, task_id`, dir)
+	case models.OrderByName:
+		query += fmt.Sprintf(` ORDER BY name %s, task_id`, dir)
+	case models.OrderBySize:
+		query += fmt.Sprintf(` ORDER BY size_in_bytes %s, task_id`, dir)
+	default:
+		query += ` ORDER BY created_at_utc DESC`
+	}
+
+	query += ` LIMIT $2 OFFSET $3;`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error getting tasks by user ID", slog.Any("error", err.Error()))
@@ -331,8 +371,8 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, fil
 	for rows.Next() {
 		var s models.Status
 		err := rows.Scan(
-			&s.TaskID, &s.DownloadID, &s.UploadID, &s.UploadURL, &s.InitiatedByUserID,
-			&s.Name, &s.Path, &s.Status, &s.IsPublic,
+			&s.TaskID, &s.UploadID, &s.UploadURL,
+			&s.Name, &s.Status, &s.IsPublic,
 			&s.SizeInBytes, &s.PostDownloadTask,
 			&s.CreatedAtUTC, &s.UpdatedAtUTC,
 		)

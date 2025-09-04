@@ -40,8 +40,8 @@ var (
 
 type Status struct {
 	TaskID                 string           `json:"task_id,omitempty"`
-	URL                    string           `json:"url"`
-	DownloadID             string           `json:"download_id,omitempty"`
+	URL                    string           `json:"url,omitempty"`
+	DownloadID             string           `json:"-"` // This should not be exposed in API responses
 	UploadID               string           `json:"upload_id,omitempty"`  // The google drive ID or any other upload service ID if implemented in future
 	UploadURL              string           `json:"upload_url,omitempty"` // The shareable link to the uploaded file/folder
 	InitiatedByUserID      string           `json:"initiated_by_user_id"`
