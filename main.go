@@ -24,6 +24,7 @@ import (
 	"github.com/shivamdev-lgtm/go-mirror/models"
 	"github.com/shivamdev-lgtm/go-mirror/router"
 	"github.com/shivamdev-lgtm/go-mirror/services"
+	"github.com/shivamdev-lgtm/go-mirror/smtpclient"
 	"github.com/shivamdev-lgtm/go-mirror/uploaders"
 	"github.com/shivamdev-lgtm/go-mirror/worker"
 	"github.com/siku2/arigo"
@@ -111,6 +112,30 @@ func main() {
 	auth0WebhookToken := os.Getenv("AUTH0_SECRET_TOKEN")
 	rootDownloadDir := os.Getenv("DOWNLOAD_DIR")
 	rootDriveFolderID := os.Getenv("GOOGLE_DRIVE_ROOT_FOLDER_ID")
+	smtpHost := os.Getenv("SMTP_HOST")
+	smtpPort, err := strconv.Atoi(os.Getenv("SMTP_PORT"))
+	if err != nil {
+		slog.ErrorContext(ctx, "Error parsing SMTP_PORT", slog.Any("error", err.Error()))
+		return
+	}
+	smtpUsername := os.Getenv("SMTP_USERNAME")
+	smtpPassword := os.Getenv("SMTP_PASSWORD")
+	smtpFromEmail := os.Getenv("SMTP_FROM_EMAIL")
+
+	// Validate SMTP configuration
+	if smtpHost == "" || smtpPort == 0 {
+		slog.ErrorContext(ctx, "SMTP configuration is incomplete. Please set SMTP_HOST, SMTP_PORT, SMTP_USERNAME, and SMTP_PASSWORD environment variables.")
+		return
+	}
+
+	smtpClient := smtpclient.NewSMTPClient(ctx, smtpHost, smtpPort, smtpUsername, smtpPassword, smtpFromEmail)
+	if smtpClient == nil {
+		slog.ErrorContext(ctx, "Failed to create SMTP client. Please check SMTP configuration and ensure email templates are available and correct.")
+		return
+	}
+
+	slog.InfoContext(ctx, "SMTP configuration verified successfully. Test email sent.")
+
 	models.InitValidations()
 
 	workerCount, err := strconv.ParseUint(os.Getenv("WORKER_COUNT"), 10, 32)
