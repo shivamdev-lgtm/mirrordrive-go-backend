@@ -8,10 +8,11 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zip"
+	"github.com/shivamdev-lgtm/go-mirror/models"
 )
 
 type Archiver interface {
-	ArchiveWithProgress(ctx context.Context, source, destination string, progress ProgressFunc) error
+	ArchiveWithProgress(ctx context.Context, source, destination string, progress models.ProgressFunc) error
 }
 
 type ZipArchiver struct {
@@ -24,13 +25,8 @@ func NewZipArchiver(progressInterval time.Duration) *ZipArchiver {
 	}
 }
 
-// ProgressFunc reports progress updates in bytes.
-// processed: total bytes written so far
-// total: total bytes to process
-type ProgressFunc func(processed, total int64)
-
 // ZipWithProgress compresses a file or a folder with support for cancellation and byte-level progress updates.
-func (z *ZipArchiver) ArchiveWithProgress(ctx context.Context, source, destination string, progress ProgressFunc) error {
+func (z *ZipArchiver) ArchiveWithProgress(ctx context.Context, source, destination string, progress models.ProgressFunc) error {
 	var totalSize int64
 
 	// Pass 1: calculate total size
@@ -126,7 +122,7 @@ func (z *ZipArchiver) ArchiveWithProgress(ctx context.Context, source, destinati
 // but only at given intervals.
 type progressTracker struct {
 	Writer     io.Writer
-	Callback   ProgressFunc
+	Callback   models.ProgressFunc
 	Processed  *int64
 	Total      int64
 	Interval   time.Duration

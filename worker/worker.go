@@ -283,6 +283,34 @@ func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.Down
 		status.SpeedInBytesPerSecond = 0
 		w.dbService.UpdateTask(ctx, status)
 		w.cacheService.SaveStatus(ctx, status)
+
+		user, e := w.dbService.GetUserByID(ctx, status.InitiatedByUserID)
+		if e != nil || user == nil {
+			slog.ErrorContext(ctx, "Error fetching user details - unable to send email", slog.Any("error", e.Error()), slog.String("user_id", status.InitiatedByUserID), slog.String("task_id", event.TaskID))
+			w.smtpclient.SendMail(ctx, []string{w.commonAppData.SupportEmail}, "Task failed as there was an error archiving files", fmt.Sprintf("Error archiving files for task %s: %s", event.TaskID, err.Error()), models.EmailContentTypeText)
+			return "", e
+		}
+
+		taskURL, e := url.JoinPath(w.commonAppData.FrontendBaseURL, fmt.Sprintf(models.EmailFrontendTaskDetailsPath, status.TaskID))
+		if e != nil {
+			slog.ErrorContext(ctx, "Error creating frontend task URL", slog.Any("error", e.Error()), slog.String("task_id", status.TaskID))
+			taskURL = w.commonAppData.FrontendBaseURL // fallback to base URL
+		}
+
+		dashboardURL, e := url.JoinPath(w.commonAppData.FrontendBaseURL, models.EmailFrontendDashboardPath)
+		if e != nil {
+			slog.ErrorContext(ctx, "Error creating frontend task URL", slog.Any("error", e.Error()), slog.String("task_id", status.TaskID))
+			dashboardURL = w.commonAppData.FrontendBaseURL // fallback to base URL
+		}
+
+		w.smtpclient.SendMailTemplate(ctx, []string{w.commonAppData.SupportEmail, user.Email}, "Error archiving files", models.TaskFailedTemplate, models.TaskFailedEmailData{
+			CommonEmailData: &w.commonAppData,
+			Name:            user.GivenName,
+			TaskLink:        taskURL,
+			MirrorName:      status.Name,
+			ErrorMessage:    err.Error(),
+			DashboardURL:    dashboardURL,
+		})
 		_ = os.RemoveAll(event.FilePath)
 		return "", err
 	}

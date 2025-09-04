@@ -5,6 +5,7 @@ type EmailTemplate string
 const (
 	WelcomeEmailTemplate  EmailTemplate = "welcome.html"
 	TaskCompletedTemplate EmailTemplate = "task_completed.html"
+	TaskFailedTemplate    EmailTemplate = "task_failed.html"
 )
 
 type EmailContentType string
@@ -34,6 +35,16 @@ type TaskCompletedEmailData struct {
 	UploadLink string `json:"UploadLink"`
 }
 
+type TaskFailedEmailData struct {
+	*CommonEmailData
+	Name         string `json:"Name"`
+	MirrorName   string `json:"MirrorName"`
+	TaskLink     string `json:"TaskLink"`
+	ErrorMessage string `json:"ErrorMessage"`
+	DashboardURL string `json:"DashboardURL"`
+}
+
 const (
-	EmailFrontendTaskDetailsPath string = "/task/%s"
+	EmailFrontendTaskDetailsPath string = "/mirrors/%s"
+	EmailFrontendDashboardPath   string = "/dashboard"
 )

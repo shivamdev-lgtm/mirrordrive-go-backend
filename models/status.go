@@ -18,6 +18,11 @@ var (
 	TaskOther       TaskStatus = "other"
 )
 
+// ProgressFunc reports progress updates in bytes.
+// processed: total bytes written so far
+// total: total bytes to process
+type ProgressFunc func(processed, total int64)
+
 type Stream string
 
 var (
