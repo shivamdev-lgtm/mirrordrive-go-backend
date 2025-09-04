@@ -325,17 +325,12 @@ func (w *TaskWorker) onDownloadError(ctx context.Context, event downloaders.Down
 func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, filePath string) {
 	slog.InfoContext(ctx, "Starting upload", slog.String("file_path", filePath), slog.String("task_id", status.TaskID))
 
-	lastUpdated := time.Now()
-	lastUploaded := int64(0)
 	defer os.RemoveAll(filePath)
 
-	uploadID, uploadURL, err := w.uploader.Upload(ctx, status.TaskID, filePath, func(uploadedBytes int64) {
+	uploadID, uploadURL, err := w.uploader.Upload(ctx, status.TaskID, filePath, func(uploadedBytes int64, speed int) {
 		status.CompletedLengthInBytes = uint64(uploadedBytes)
 		status.Status = models.TaskUploading
-		status.SpeedInBytesPerSecond = uint(uploadedBytes-lastUploaded) / (uint(time.Since(lastUpdated).Seconds()) + 1)
-
-		lastUpdated = time.Now()
-		lastUploaded = uploadedBytes
+		status.SpeedInBytesPerSecond = uint(speed)
 
 		w.cacheService.SaveStatus(ctx, status)
 	})

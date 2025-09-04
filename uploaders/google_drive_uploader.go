@@ -62,7 +62,7 @@ func NewGoogleDriveUploader(ctx context.Context, client *http.Client, chunkSize 
 func (u *GoogleDriveUploader) uploadFolder(
 	ctx context.Context,
 	localPath, parentID string,
-	onProgress func(uploadedSoFar int64),
+	onProgress func(uploadedSoFar int64, speed int),
 ) (*drive.File, error) {
 	info, err := os.Stat(localPath)
 	if err != nil {
@@ -109,16 +109,16 @@ func (u *GoogleDriveUploader) uploadFolder(
 	return file, nil
 }
 
-func (u *GoogleDriveUploader) Upload(ctx context.Context, taskID, filePath string, onProgress func(uploadedBytes int64)) (string, string, error) {
+func (u *GoogleDriveUploader) Upload(ctx context.Context, taskID, filePath string, onProgress func(uploadedBytes int64, speed int)) (string, string, error) {
 	slog.InfoContext(ctx, "Starting upload to Google Drive", slog.String("task_id", taskID), slog.String("file_path", filePath))
 
 	var uploadedSoFar int64 = 0
 
-	onProgressInternal := func(uploaded int64) {
+	onProgressInternal := func(uploaded int64, speed int) {
 		uploadedSoFar += uploaded
 
 		if onProgress != nil {
-			onProgress(uploadedSoFar)
+			onProgress(uploadedSoFar, speed)
 		}
 	}
 
@@ -155,7 +155,7 @@ func (u *GoogleDriveUploader) Upload(ctx context.Context, taskID, filePath strin
 }
 
 // UploadFile uploads a single file to Google Drive.
-func (u *GoogleDriveUploader) uploadFile(ctx context.Context, localPath, parentID string, onProgress func(deltaUploaded int64)) (*drive.File, error) {
+func (u *GoogleDriveUploader) uploadFile(ctx context.Context, localPath, parentID string, onProgress func(deltaUploaded int64, speed int)) (*drive.File, error) {
 	file, err := os.Open(localPath)
 	if err != nil {
 		return nil, err
@@ -180,21 +180,30 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, localPath, parentI
 	buf := make([]byte, u.chunkSize)
 
 	for {
+		startTime := time.Now()
 		slog.InfoContext(ctx, "Uploading chunk", slog.String("file", localPath), slog.Int64("uploaded", uploaded), slog.Int64("total", total))
 		file.Seek(uploaded, io.SeekStart)
 		n, readErr := file.Read(buf)
 		if n > 0 {
 			chunk := bytes.NewReader(buf[:n])
+
 			status, nextChunkIndex, driveFile, err := u.uploadChunk(ctx, uri, uploaded, chunk, int64(n), total)
 			if err != nil {
 				return nil, err
 			}
+
+			timeDiff := time.Since(startTime)
+			if timeDiff <= 0 {
+				timeDiff = 1
+			}
+
+			speed := int(float64(n) / time.Since(startTime).Seconds())
 			if status == http.StatusOK || status == http.StatusCreated {
 				return driveFile, nil
 			}
 
 			if onProgress != nil {
-				onProgress(int64(n))
+				onProgress(int64(n), speed)
 			}
 
 			uploaded = nextChunkIndex
