@@ -112,6 +112,10 @@ func main() {
 	auth0WebhookToken := os.Getenv("AUTH0_SECRET_TOKEN")
 	rootDownloadDir := os.Getenv("DOWNLOAD_DIR")
 	rootDriveFolderID := os.Getenv("GOOGLE_DRIVE_ROOT_FOLDER_ID")
+
+	frontendBaseURL := os.Getenv("FRONTEND_BASE_URL")
+	appName := os.Getenv("APP_NAME")
+	supportEmail := os.Getenv("SUPPORT_EMAIL_ID")
 	smtpHost := os.Getenv("SMTP_HOST")
 	smtpPort, err := strconv.Atoi(os.Getenv("SMTP_PORT"))
 	if err != nil {
@@ -205,13 +209,20 @@ func main() {
 	// Start workers
 	var wg sync.WaitGroup
 	channel := make(chan struct{}, workerCount)
+	commonEmailData := models.CommonEmailData{
+		AppName:         appName,
+		Year:            time.Now().Year(),
+		FrontendBaseURL: frontendBaseURL,
+		SupportEmail:    supportEmail,
+	}
+
 	for i := uint64(1); i <= workerCount; i++ {
 		wg.Add(1)
 		consumerID := "consumer-" + strconv.FormatUint(i, 10)
 
 		go func(consumerID string) {
 			defer wg.Done()
-			w := worker.NewTaskWorker(cacheService, dbSerivce, &aria2Downloader, uploader, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
+			w := worker.NewTaskWorker(cacheService, dbSerivce, &aria2Downloader, uploader, smtpClient, commonEmailData, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
 			w.Start(ctx)
 		}(consumerID)
 	}

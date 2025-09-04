@@ -2,7 +2,9 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
 	"github.com/shivamdev-lgtm/go-mirror/models"
 	"github.com/shivamdev-lgtm/go-mirror/services"
+	"github.com/shivamdev-lgtm/go-mirror/smtpclient"
 	"github.com/shivamdev-lgtm/go-mirror/uploaders"
 )
 
@@ -19,28 +22,32 @@ type Worker interface {
 }
 
 type TaskWorker struct {
-	cacheService services.CacheService
-	dbService    services.Service
-	downloader   downloaders.Downloader
-	uploader     uploaders.Uploader
-	pollInterval time.Duration
-	context      context.Context
-	workerID     string
-	consumerID   string
-	channel      chan struct{}
+	cacheService  services.CacheService
+	dbService     services.Service
+	downloader    downloaders.Downloader
+	uploader      uploaders.Uploader
+	smtpclient    smtpclient.ISMTPClient
+	commonAppData models.CommonEmailData
+	pollInterval  time.Duration
+	context       context.Context
+	workerID      string
+	consumerID    string
+	channel       chan struct{}
 }
 
-func NewTaskWorker(cacheService services.CacheService, dbService services.Service, downloader downloaders.Downloader, uploader uploaders.Uploader, pollInterval time.Duration, workerID string, consumerID string, context context.Context, channel chan struct{}) *TaskWorker {
+func NewTaskWorker(cacheService services.CacheService, dbService services.Service, downloader downloaders.Downloader, uploader uploaders.Uploader, smtpclient smtpclient.ISMTPClient, commonAppData models.CommonEmailData, pollInterval time.Duration, workerID string, consumerID string, context context.Context, channel chan struct{}) *TaskWorker {
 	return &TaskWorker{
-		cacheService: cacheService,
-		dbService:    dbService,
-		downloader:   downloader,
-		uploader:     uploader,
-		pollInterval: pollInterval,
-		context:      context,
-		workerID:     workerID,
-		consumerID:   consumerID,
-		channel:      channel,
+		cacheService:  cacheService,
+		dbService:     dbService,
+		downloader:    downloader,
+		uploader:      uploader,
+		smtpclient:    smtpclient,
+		commonAppData: commonAppData,
+		pollInterval:  pollInterval,
+		context:       context,
+		workerID:      workerID,
+		consumerID:    consumerID,
+		channel:       channel,
 	}
 }
 
@@ -212,8 +219,35 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 		w.dbService.UpdateTask(ctx, &status)
 		w.cacheService.SaveStatus(ctx, &status)
 
-		// Upload in background
-		w.startUpload(ctx, &status, eventPath)
+		// Start upload
+		uploadID, uploadURL, err := w.startUpload(ctx, &status, eventPath)
+		if err != nil {
+			// already logged in startUpload
+			return
+		}
+
+		user, err := w.dbService.GetUserByID(ctx, status.InitiatedByUserID)
+		if err != nil || user == nil {
+			slog.ErrorContext(ctx, "Error fetching user details", slog.Any("error", err.Error()), slog.String("user_id", status.InitiatedByUserID), slog.String("task_id", event.TaskID))
+			return
+		}
+
+		if err := w.uploader.MakeAccesibleToUser(ctx, uploadID, user.Email); err != nil {
+			slog.ErrorContext(ctx, "Could not make the upload accessible to user", slog.String("user_id", status.InitiatedByUserID), slog.String("task_id", status.TaskID), slog.Any("error", err))
+		}
+
+		frontendTaskURL, err := url.JoinPath(w.commonAppData.FrontendBaseURL, fmt.Sprintf(models.EmailFrontendTaskDetailsPath, status.TaskID)); if err != nil {
+			slog.ErrorContext(ctx, "Could not create frontend task URL", slog.String("frontend_base_url", w.commonAppData.FrontendBaseURL), slog.String("task_id", status.TaskID), slog.Any("error", err))
+			frontendTaskURL = w.commonAppData.FrontendBaseURL // still send email with base URL
+		}
+		if err := w.smtpclient.SendMailTemplate(ctx, []string{user.Email}, "Your file has been processed", models.TaskCompletedTemplate, models.TaskCompletedEmailData{
+			CommonEmailData: &w.commonAppData,
+			Name:            user.Name,
+			TaskLink:        frontendTaskURL,
+			UploadLink:      uploadURL,
+		}); err != nil {
+			slog.ErrorContext(ctx, "Error sending task completed email", slog.Any("error", err.Error()), slog.String("user_email", user.Email), slog.String("task_id", status.TaskID))
+		}
 	}(ctx, event, *dbStatus)
 }
 
@@ -322,7 +356,7 @@ func (w *TaskWorker) onDownloadError(ctx context.Context, event downloaders.Down
 	<-w.channel
 }
 
-func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, filePath string) {
+func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, filePath string) (string, string, error) {
 	slog.InfoContext(ctx, "Starting upload", slog.String("file_path", filePath), slog.String("task_id", status.TaskID))
 
 	defer os.RemoveAll(filePath)
@@ -341,7 +375,7 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 		status.SpeedInBytesPerSecond = 0
 		w.dbService.UpdateTask(ctx, status)
 		w.cacheService.SaveStatus(ctx, status)
-		return
+		return "", "", err
 	}
 
 	slog.InfoContext(ctx, "Upload completed", slog.String("file_path", filePath), slog.String("task_id", status.TaskID), slog.String("upload_id", uploadID), slog.Any("error", err))
@@ -356,20 +390,5 @@ func (w *TaskWorker) startUpload(ctx context.Context, status *models.Status, fil
 		w.cacheService.SaveStatus(ctx, &status)
 	}(*status)
 
-	if status.InitiatedByUserID == "" {
-		// fallback to fetch from DB if not present in cache status
-		status, err = w.dbService.GetTaskStatusByID(ctx, status.TaskID)
-		if err != nil {
-			slog.ErrorContext(ctx, "Error fetching task status from DB", slog.Any("error", err.Error()), slog.String("task_id", status.TaskID))
-			return
-		}
-	}
-
-	userEmail, err := w.dbService.GetEmailByUserID(ctx, status.InitiatedByUserID)
-	if err == nil && userEmail != "" {
-		_ = w.uploader.MakeAccesibleToUser(ctx, uploadID, userEmail)
-		return
-	}
-
-	slog.WarnContext(ctx, "Could not fetch user email to make the upload accessible", slog.String("user_id", status.InitiatedByUserID), slog.Any("error", err))
+	return uploadID, uploadURL, nil
 }

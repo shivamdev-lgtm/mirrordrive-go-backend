@@ -103,17 +103,16 @@ func (s *MirrorService) UpsertUser(ctx context.Context, user *models.Auth0User) 
 func (s *MirrorService) GetUserByID(ctx context.Context, id string) (*models.User, error) {
 	query := `SELECT 
 		user_id, auth0_id, email, email_verified, username, phone_number, phone_verified,
-		created_at, updated_at, app_metadata, user_metadata, picture,
-		name, nickname, multifactor, last_ip, last_login,
+		created_at, updated_at, picture,
+		name, nickname, last_ip, last_login,
 		logins_count, blocked, given_name, family_name
 	FROM users WHERE user_id = $1 AND deleted <> TRUE;`
 
 	user := &models.User{}
-	var multifactor []sql.NullString
 	err := s.db.QueryRowContext(ctx, query, id).Scan(
 		&user.UserID, &user.ID, &user.Email, &user.EmailVerified, &user.Username, &user.PhoneNumber, &user.PhoneVerified,
-		&user.CreatedAt, &user.UpdatedAt, &user.AppMetadata, &user.UserMetadata, &user.Picture,
-		&user.Name, &user.Nickname, pq.Array(&multifactor), &user.LastIP, &user.LastLogin,
+		&user.CreatedAt, &user.UpdatedAt, &user.Picture,
+		&user.Name, &user.Nickname, &user.LastIP, &user.LastLogin,
 		&user.LoginsCount, &user.Blocked, &user.GivenName, &user.FamilyName,
 	)
 
@@ -124,12 +123,6 @@ func (s *MirrorService) GetUserByID(ctx context.Context, id string) (*models.Use
 
 		slog.ErrorContext(ctx, "Error getting user by ID", slog.Any("error", err.Error()))
 		return nil, ErrGetUserFailed
-	}
-
-	for _, mf := range multifactor {
-		if mf.Valid {
-			user.Multifactor = append(user.Multifactor, mf.String)
-		}
 	}
 
 	return user, nil

@@ -181,7 +181,7 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, localPath, parentI
 
 	for {
 		startTime := time.Now()
-		slog.InfoContext(ctx, "Uploading chunk", slog.String("file", localPath), slog.Int64("uploaded", uploaded), slog.Int64("total", total))
+		slog.DebugContext(ctx, "Uploading chunk", slog.String("file", localPath), slog.Int64("uploaded", uploaded), slog.Int64("total", total))
 		file.Seek(uploaded, io.SeekStart)
 		n, readErr := file.Read(buf)
 		if n > 0 {
