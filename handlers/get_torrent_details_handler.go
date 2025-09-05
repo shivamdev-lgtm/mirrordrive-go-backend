@@ -48,9 +48,12 @@ func (h *RequestHandler) GetTorrentDetailsHandler(c *gin.Context) {
 	}
 
 	if torrentFile != nil {
+		slog.InfoContext(c, "Serving cached torrent metadata", "infoHash", infoHash)
 		h.sseWrite(c, "metadata", torrentFile.Info)
 		return
 	}
+
+	slog.InfoContext(c, "Torrent metadata not found in DB. Hitting downloaders", "infoHash", infoHash)
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 1*time.Minute)
 
