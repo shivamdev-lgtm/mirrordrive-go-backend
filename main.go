@@ -186,10 +186,14 @@ func main() {
 
 	// Mark any tasks that were in-progress as failed (these were interrupted due to server restart/crash)
 	// TODO: Implement retries if possible after restart
-	err = dbSerivce.MarkStaleTasksAsFailed(ctx)
+	taskIDs, err := dbSerivce.MarkStaleTasksAsFailed(ctx)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error marking stale tasks as failed", slog.Any("error", err.Error()))
 		return
+	}
+
+	if len(taskIDs) > 0 {
+		slog.InfoContext(ctx, "Marked stale tasks as failed", slog.Any("task_ids", taskIDs))
 	}
 
 	client, err := newDriveClient(ctx, "credentials.json")
