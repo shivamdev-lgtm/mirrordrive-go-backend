@@ -28,7 +28,11 @@ type Service interface {
 	GetTasksByUserID(ctx context.Context, userID string, filters *models.GetAllMirrorsQueryParams) ([]*models.Status, error)
 	UpdateTask(ctx context.Context, status *models.Status) error
 	GetUploadIDByDownloadURL(ctx context.Context, url string) (string, error)
-	MarkStaleTasksAsFailed(ctx context.Context) error
+	MarkStaleTasksAsFailed(ctx context.Context) ([]string, error)
+
+	// Torrent related methods
+	SaveTorrentDetails(ctx context.Context, torrent *models.TorrentDetails, infoHash string) error
+	GetTorrentDetails(ctx context.Context, infoHash string) (*models.TorrentDetails, error)
 }
 
 type MirrorService struct {
@@ -444,18 +448,88 @@ func (s *MirrorService) GetUploadIDByDownloadURL(ctx context.Context, url string
 	return uploadID, nil
 }
 
-func (s *MirrorService) MarkStaleTasksAsFailed(ctx context.Context) error {
+func (s *MirrorService) MarkStaleTasksAsFailed(ctx context.Context) ([]string, error) {
 	query := `
 		UPDATE tasks
 		SET status = 'failed',
 			error_message = 'Server restarted during processing',
 			updated_at_utc = NOW()
-		WHERE status <> 'completed' AND status <> 'failed';
+		WHERE status <> 'completed' AND status <> 'failed'
+		RETURNING task_id;
 	`
-	_, err := s.db.ExecContext(ctx, query)
+	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error marking stale tasks as failed", slog.Any("error", err.Error()))
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var taskIDs []string
+	for rows.Next() {
+		var taskID string
+		if err := rows.Scan(&taskID); err != nil {
+			slog.ErrorContext(ctx, "Error scanning stale task ID", slog.Any("error", err.Error()))
+			continue
+		}
+
+		taskIDs = append(taskIDs, taskID)
+	}
+
+	return taskIDs, nil
+}
+
+func (s *MirrorService) SaveTorrentDetails(ctx context.Context, torrent *models.TorrentDetails, infoHash string) error {
+	query := `
+		INSERT INTO torrent_details (info_hash, name, files)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (info_hash) DO NOTHING;
+	`
+
+	filesJSON, err := json.Marshal(torrent.Info.Files)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error marshaling torrent files to JSON", slog.Any("error", err.Error()))
 		return err
 	}
+
+	_, err = s.db.ExecContext(ctx, query, infoHash, torrent.Info.Name, filesJSON)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error saving torrent details", slog.Any("error", err.Error()))
+		return err
+	}
+
 	return nil
+}
+
+func (s *MirrorService) GetTorrentDetails(ctx context.Context, infoHash string) (*models.TorrentDetails, error) {
+	query := `
+		SELECT name, files
+		FROM torrent_details
+		WHERE info_hash = $1;
+	`
+	var name string
+	var filesJSON []byte
+	err := s.db.QueryRowContext(ctx, query, infoHash).Scan(&name, &filesJSON)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		slog.ErrorContext(ctx, "Error getting torrent details", slog.Any("error", err.Error()))
+		return nil, err
+	}
+
+	var files []models.TorrentFile
+	if err := json.Unmarshal(filesJSON, &files); err != nil {
+		slog.ErrorContext(ctx, "Error unmarshaling torrent files JSON", slog.Any("error", err.Error()))
+		return nil, err
+	}
+
+	torrent := &models.TorrentDetails{
+		Info: models.TorrentInfo{
+			Name:  name,
+			Files: files,
+		},
+	}
+
+	return torrent, nil
 }

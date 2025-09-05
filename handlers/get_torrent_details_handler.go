@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path"
@@ -32,39 +34,49 @@ func (h *RequestHandler) GetTorrentDetailsHandler(c *gin.Context) {
 		return
 	}
 
+	infoHash, err := extractInfoHash(req.URL)
+	if err != nil {
+		h.sseWrite(c, "error", map[string]string{"error": err.Error()})
+		return
+	}
+
+	// Check if already cached
+	torrentFile, err := h.dbService.GetTorrentDetails(c, infoHash)
+	if err != nil {
+		// Proceed to fetch metadata if DB error occurs. User does not need to know.
+		slog.ErrorContext(c, "Failed to get torrent details", "error", err.Error())
+	}
+
+	if torrentFile != nil {
+		h.sseWrite(c, "metadata", torrentFile.Info)
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 1*time.Minute)
 
-	var (
-		gid string
-		err error
-	)
-
-	gid, err = h.aria2Downloader.StartMetadataDownload(ctx, req.URL, uuid.New().String(), func(ctx context.Context, event downloaders.DownloaderEvent) {
+	_, err = h.aria2Downloader.StartMetadataDownload(ctx, req.URL, uuid.New().String(), func(ctx context.Context, event downloaders.DownloaderEvent) {
 		if event.Type == downloaders.EventError {
 			h.sseWrite(c, "error", map[string]string{"error": event.Error})
 			cancel()
 			return
 		}
 		if event.Type == downloaders.EventComplete {
-			infoHash, err := extractInfoHash(req.URL)
-			if err != nil {
-				h.sseWrite(c, "error", map[string]string{"error": err.Error()})
-				cancel()
-				return
-			}
+			defer os.Remove(event.FilePath) // clean up the download
+			defer cancel()
 
 			filePath := path.Join(event.FilePath, fmt.Sprintf("%s.torrent", infoHash))
 			data, err := decodeTorrentFile(filePath)
 			if err != nil {
 				h.sseWrite(c, "error", map[string]string{"error": err.Error()})
-				cancel()
 				return
 			}
 
-			h.sseWrite(c, "metadata", data)
-			h.aria2Downloader.RemoveDownload(ctx, gid)
-			os.Remove(event.FilePath) // clean up the download
-			cancel()
+			h.sseWrite(c, "metadata", data.Info)
+
+			// Save to DB
+			if err := h.dbService.SaveTorrentDetails(c, data, infoHash); err != nil {
+				slog.ErrorContext(c, "Failed to save torrent details", "error", err.Error())
+			}
 		}
 	})
 	if err != nil {
@@ -74,19 +86,23 @@ func (h *RequestHandler) GetTorrentDetailsHandler(c *gin.Context) {
 	}
 
 	<-ctx.Done()
-	h.sseWrite(c, "timeout", map[string]string{"error": "Timeout reached while fetching metadata"})
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		h.sseWrite(c, "timeout", map[string]string{
+			"error": "Timeout reached while fetching metadata",
+		})
+	}
 }
 
 // DecodeTorrentFile opens a torrent file at the given path
 // and decodes it into a generic map for inspection.
-func decodeTorrentFile(filePath string) (*models.TorrentFile, error) {
+func decodeTorrentFile(filePath string) (*models.TorrentDetails, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file: %w", err)
 	}
 	defer file.Close()
 
-	torrent := models.TorrentFile{}
+	torrent := models.TorrentDetails{}
 	if err := bencode.Unmarshal(file, &torrent); err != nil {
 		return nil, fmt.Errorf("failed to decode torrent: %w", err)
 	}

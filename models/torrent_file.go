@@ -1,13 +1,16 @@
 package models
 
-// TorrentFile represents the structure of a .torrent file
+// TorrentDetails represents the structure of a .torrent file
+type TorrentDetails struct {
+	Info TorrentInfo `bencode:"info" json:"info"`
+}
+
 type TorrentFile struct {
-	List [][]string `bencode:"announce-list"`
-	Info struct {
-		Name  string `bencode:"name"`
-		Files []struct {
-			Path   []string `bencode:"path"`
-			Length int64    `bencode:"length"`
-		}
-	} `bencode:"info"`
+	Path   []string `bencode:"path" json:"path"`
+	Length int64    `bencode:"length" json:"length"`
+}
+
+type TorrentInfo struct {
+	Name  string        `bencode:"name" json:"name"`
+	Files []TorrentFile `bencode:"files" json:"files"`
 }
