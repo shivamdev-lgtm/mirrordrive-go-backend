@@ -82,12 +82,29 @@ func NewAria2cDownloader(client *arigo.Client, rootDir string, progressUpdateInt
 
 			go a.startProgressNotifications(event.GID)
 
-			parentState.HandlerFunc(parentState.rootContext, DownloaderEvent{
+			downloaderEvent := DownloaderEvent{
 				Type:       EventBTMetaComplete,
 				DownloadID: event.GID, // Send the new download ID for the same taskID
 				TaskID:     parentState.TaskID,
 				FilePath:   parentState.DownloadDir,
-			})
+				Files:      []FileInfo{},
+			}
+
+			status, err := a.client.TellStatus(event.GID)
+			if err != nil {
+				slog.ErrorContext(context.Background(), "Failed fetching status", slog.Any("error", err))
+				parentState.HandlerFunc(parentState.rootContext, downloaderEvent)
+			}
+
+			for _, file := range status.Files {
+				downloaderEvent.Files = append(downloaderEvent.Files, FileInfo{
+					Name:     file.Path,
+					Size:     file.Length,
+					Selected: file.Selected,
+				})
+			}
+
+			parentState.HandlerFunc(parentState.rootContext, downloaderEvent)
 		}
 	})
 
@@ -243,7 +260,7 @@ func (a *Aria2cDownloader) startProgressNotifications(gid string) {
 	}
 }
 
-func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) {
+func (a *Aria2cDownloader) startDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler, metadataOnly bool) (string, error) {
 	downloadDir := path.Join(a.rootDir, "downloads", taskID)
 	if err := os.MkdirAll(downloadDir, os.ModePerm); err != nil {
 		slog.ErrorContext(ctx, "Error creating download directory", slog.Any("error", err.Error()))
@@ -251,8 +268,11 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string
 	}
 
 	gid, err := a.client.AddURI(arigo.URIs(url), &arigo.Options{
-		AllowOverwrite: true,
-		Dir:            downloadDir,
+		AllowOverwrite:      true,
+		Dir:                 downloadDir,
+		BTMetadataOnly:      metadataOnly,
+		BTLoadSavedMetadata: !metadataOnly,
+		BTSaveMetadata:      metadataOnly,
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "Error starting download", slog.Any("error", err.Error()))
@@ -280,6 +300,14 @@ func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string
 	return gid.GID, nil
 }
 
+func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) {
+	return a.startDownload(ctx, url, taskID, handler, false)
+}
+
+func (a *Aria2cDownloader) StartMetadataDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) {
+	return a.startDownload(ctx, url, taskID, handler, true)
+}
+
 func (a *Aria2cDownloader) PauseDownload(ctx context.Context, downloadID string) error {
 	if err := a.client.Pause(downloadID); err != nil {
 		slog.ErrorContext(ctx, "Error pausing download", slog.Any("error", err.Error()))
@@ -293,6 +321,7 @@ func (a *Aria2cDownloader) ResumeDownload(ctx context.Context, downloadID string
 		slog.ErrorContext(ctx, "Error resuming download", slog.Any("error", err.Error()))
 		return err
 	}
+
 	return nil
 }
 
@@ -301,6 +330,15 @@ func (a *Aria2cDownloader) CancelDownload(ctx context.Context, downloadID string
 		slog.ErrorContext(ctx, "Error cancelling download", slog.Any("error", err.Error()))
 		return err
 	}
+	return nil
+}
+
+func (a *Aria2cDownloader) RemoveDownload(ctx context.Context, downloadID string) error {
+	if err := a.client.Remove(downloadID); err != nil {
+		slog.ErrorContext(ctx, "Error removing download", slog.Any("error", err.Error()))
+		return err
+	}
+
 	return nil
 }
 

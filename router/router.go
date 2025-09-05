@@ -75,6 +75,13 @@ func NewRoutes(requestHandler *handlers.RequestHandler) Routes {
 			IsBlacklisted:  false,
 			HandlerFunc:    requestHandler.Auth0UserCreatedOrUpdatedWebhookHandler,
 		},
+		Route{
+			Name: "Get Torrent Details",
+			Method: http.MethodGet,
+			Pattern: "/torrent/",
+			ProtectedRoute: true,
+			HandlerFunc: requestHandler.GetTorrentDetailsHandler,
+		},
 	}
 }
 

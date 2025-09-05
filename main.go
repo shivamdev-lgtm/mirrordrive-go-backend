@@ -138,8 +138,6 @@ func main() {
 		return
 	}
 
-	slog.InfoContext(ctx, "SMTP configuration verified successfully. Test email sent.")
-
 	models.InitValidations()
 
 	workerCount, err := strconv.ParseUint(os.Getenv("WORKER_COUNT"), 10, 32)

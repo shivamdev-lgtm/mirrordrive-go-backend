@@ -16,15 +16,21 @@ const (
 	EventBTMetaComplete = "bt_meta_complete"
 )
 
+type FileInfo struct {
+	Name     string
+	Size     uint
+	Selected bool // for multi-file torrents
+}
+
 // DownloaderEvent represents a generic download-related event
 type DownloaderEvent struct {
-	Type       string
-	DownloadID string
-	TaskID     string
-	FilePath   string
-	Error      string
-
-	*DownloadProgress // only present for progress events
+	Type              string
+	DownloadID        string
+	TaskID            string
+	FilePath          string
+	Error             string
+	Files             []FileInfo // only present for metadata complete events and complete events
+	*DownloadProgress            // only present for progress events
 }
 
 type DownloadProgress struct {
@@ -44,4 +50,6 @@ type Downloader interface {
 	ResumeDownload(ctx context.Context, downloadID string) error
 	CancelDownload(ctx context.Context, downloadID string) error
 	GetStatus(ctx context.Context, downloadID string) (*models.DownloadStatus, error)
+	StartMetadataDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) // maybe ignored for some downloaders if does not make sense
+	RemoveDownload(ctx context.Context, downloadID string) error
 }
