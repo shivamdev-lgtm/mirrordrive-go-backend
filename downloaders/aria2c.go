@@ -260,20 +260,40 @@ func (a *Aria2cDownloader) startProgressNotifications(gid string) {
 	}
 }
 
-func (a *Aria2cDownloader) startDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler, metadataOnly bool) (string, error) {
+func (a *Aria2cDownloader) startDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler, metadataOnly, torrentFileDownload bool) (string, error) {
 	downloadDir := path.Join(a.rootDir, "downloads", taskID)
 	if err := os.MkdirAll(downloadDir, os.ModePerm); err != nil {
 		slog.ErrorContext(ctx, "Error creating download directory", slog.Any("error", err.Error()))
 		return "", err
 	}
 
-	gid, err := a.client.AddURI(arigo.URIs(url), &arigo.Options{
+	var (
+		gid arigo.GID
+		err error
+	)
+
+	aria2Options := &arigo.Options{
 		AllowOverwrite:      true,
 		Dir:                 downloadDir,
 		BTMetadataOnly:      metadataOnly,
 		BTLoadSavedMetadata: !metadataOnly,
 		BTSaveMetadata:      metadataOnly,
-	})
+	}
+
+	if torrentFileDownload {
+		// treat url as a file path for torrent downloads
+		var data []byte
+		data, err = os.ReadFile(url)
+		if err != nil {
+			slog.ErrorContext(ctx, "Error reading torrent file", slog.Any("error", err.Error()))
+			return "", err
+		}
+
+		gid, err = a.client.AddTorrent(data, []string{}, aria2Options)
+	} else {
+		gid, err = a.client.AddURI(arigo.URIs(url), aria2Options)
+	}
+
 	if err != nil {
 		slog.ErrorContext(ctx, "Error starting download", slog.Any("error", err.Error()))
 		return "", err
@@ -301,11 +321,15 @@ func (a *Aria2cDownloader) startDownload(ctx context.Context, url, taskID string
 }
 
 func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) {
-	return a.startDownload(ctx, url, taskID, handler, false)
+	return a.startDownload(ctx, url, taskID, handler, false, false)
 }
 
 func (a *Aria2cDownloader) StartMetadataDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) {
-	return a.startDownload(ctx, url, taskID, handler, true)
+	return a.startDownload(ctx, url, taskID, handler, true, false)
+}
+
+func (a *Aria2cDownloader) StartTorrentDownload(ctx context.Context, filePath, taskID string, handler DownloaderEventHandler) (string, error) {
+	return a.startDownload(ctx, filePath, taskID, handler, false, true)
 }
 
 func (a *Aria2cDownloader) PauseDownload(ctx context.Context, downloadID string) error {

@@ -46,10 +46,13 @@ type DownloaderEventHandler func(ctx context.Context, event DownloaderEvent)
 
 type Downloader interface {
 	StartDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error)
+	// This might not be supported by all downloaders
+	StartTorrentDownload(ctx context.Context, filePath, taskID string, handler DownloaderEventHandler) (string, error)
 	PauseDownload(ctx context.Context, downloadID string) error
 	ResumeDownload(ctx context.Context, downloadID string) error
 	CancelDownload(ctx context.Context, downloadID string) error
 	GetStatus(ctx context.Context, downloadID string) (*models.DownloadStatus, error)
-	StartMetadataDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) // maybe ignored for some downloaders if does not make sense
+	// maybe ignored for some downloaders if does not make sense
+	StartMetadataDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error)
 	RemoveDownload(ctx context.Context, downloadID string) error
 }

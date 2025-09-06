@@ -79,7 +79,12 @@ func (w *TaskWorker) Start(ctx context.Context) {
 					}
 				}
 
-				_, err = w.downloader.StartDownload(ctx, task.URL, task.ID, w.handleDownloadEvent)
+				if task.FilePath != "" {
+					slog.InfoContext(ctx, "Task has an uploaded file.", slog.String("task_id", task.ID), slog.String("file_path", task.FilePath))
+					_, err = w.downloader.StartTorrentDownload(ctx, task.FilePath, task.ID, w.handleDownloadEvent)
+				} else {
+					_, err = w.downloader.StartDownload(ctx, task.URL, task.ID, w.handleDownloadEvent)
+				}
 				if err != nil {
 					<-w.channel
 					slog.ErrorContext(ctx, "Failed to start download", slog.Any("error", err.Error()))

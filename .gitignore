@@ -27,3 +27,4 @@ downloads/
 credentials.json
 token.json
 .env.*
+uploads/

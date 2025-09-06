@@ -11,3 +11,7 @@ func IsMagnetLink(s string) bool {
 func GoogleDriveIDToLink(fileID string) string {
 	return "https://drive.google.com/drive/folders/" + fileID
 }
+
+func GetUploadPath(taskID, filename string) string {
+	return "./uploads/" + taskID + "/" + filename
+}
