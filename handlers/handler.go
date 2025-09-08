@@ -31,7 +31,7 @@ func NewRequestHandler(cacheService services.CacheService, aria2Downloader downl
 	}
 }
 
-func (h *RequestHandler) getAuthenticatedUserID(ctx *gin.Context) (string, error) {
+func (h *RequestHandler) getAuthenticatedUserAuth0ID(ctx *gin.Context) (string, error) {
 	claims, ok := ctx.Request.Context().Value(jwtmiddleware.ContextKey{}).(*validator.ValidatedClaims)
 	if !ok {
 		ctx.AbortWithStatusJSON(
@@ -42,6 +42,24 @@ func (h *RequestHandler) getAuthenticatedUserID(ctx *gin.Context) (string, error
 	}
 
 	return claims.RegisteredClaims.Subject, nil
+}
+
+func (h *RequestHandler) getAuthenticatedUserID(ctx *gin.Context) (string, error) {
+	auth0ID, err := h.getAuthenticatedUserAuth0ID(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	userID, err := h.dbService.GetUserIDByAuth0ID(ctx, auth0ID)
+	if err != nil || userID == "" {
+		ctx.AbortWithStatusJSON(
+			http.StatusInternalServerError,
+			map[string]string{"message": "Failed to get user ID."},
+		)
+		return "", fmt.Errorf("failed to get user ID")
+	}
+
+	return userID, nil
 }
 
 func (h *RequestHandler) startSSEConnection(c *gin.Context) {

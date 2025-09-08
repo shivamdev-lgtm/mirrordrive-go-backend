@@ -14,7 +14,7 @@ func (h *RequestHandler) GetMirrorsByUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid query parameters"})
 		return
 	}
-	authID, err := h.getAuthenticatedUserID(c)
+	authID, err := h.getAuthenticatedUserAuth0ID(c)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get authenticated user ID"})
 		return

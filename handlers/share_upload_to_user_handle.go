@@ -43,7 +43,7 @@ func (h *RequestHandler) ShareUploadToUser(c *gin.Context) {
 		return
 	}
 
-	currentUserID, err := h.getAuthenticatedUserID(c)
+	currentUserID, err := h.getAuthenticatedUserAuth0ID(c)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"message": "Unauthorized", "error": err.Error()})
 		return

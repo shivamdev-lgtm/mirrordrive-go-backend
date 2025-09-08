@@ -75,7 +75,7 @@ func (h *RequestHandler) MirrorRequestHandler(c *gin.Context) {
 		task.FilePath = uploadFilePath
 	}
 
-	auth0UserID, err := h.getAuthenticatedUserID(c)
+	auth0UserID, err := h.getAuthenticatedUserAuth0ID(c)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get authenticated user"})
 		return

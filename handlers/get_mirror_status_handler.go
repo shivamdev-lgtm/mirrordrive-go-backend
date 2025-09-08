@@ -23,6 +23,16 @@ func (h *RequestHandler) GetMirrorStatusHandler(c *gin.Context) {
 		return
 	}
 
+	userID, err := h.getAuthenticatedUserID(c)
+	if err != nil {
+		return // Error already handled in getAuthenticatedUserID
+	}
+
+	if status.InitiatedByUserID != userID {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Status not found"})
+		return
+	}
+
 	if c.GetHeader("Accept") != "text/event-stream" {
 		// Regular HTTP request, return JSON
 		c.JSON(http.StatusOK, status)
