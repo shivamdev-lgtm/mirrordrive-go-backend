@@ -132,7 +132,7 @@ func main() {
 		return
 	}
 
-	smtpClient := smtpclient.NewSMTPClient(ctx, smtpHost, smtpPort, smtpUsername, smtpPassword, smtpFromEmail)
+	smtpClient := smtpclient.NewSMTPClient(ctx, smtpHost, smtpPort, smtpUsername, smtpPassword, smtpFromEmail, appName)
 	if smtpClient == nil {
 		slog.ErrorContext(ctx, "Failed to create SMTP client. Please check SMTP configuration and ensure email templates are available and correct.")
 		return
