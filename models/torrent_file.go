@@ -11,6 +11,7 @@ type TorrentFile struct {
 }
 
 type TorrentInfo struct {
-	Name  string        `bencode:"name" json:"name"`
-	Files []TorrentFile `bencode:"files" json:"files"`
+	Name   string        `bencode:"name" json:"name"`
+	Files  []TorrentFile `bencode:"files" json:"files"`
+	Length int64         `bencode:"length" json:"length"`
 }

@@ -5,14 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/jackpal/bencode-go"
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
 	"github.com/shivamdev-lgtm/go-mirror/models"
@@ -20,17 +19,14 @@ import (
 
 func (h *RequestHandler) GetTorrentDetailsHandler(c *gin.Context) {
 	var req struct {
-		URL string `form:"url" binding:"required,magnet"`
+		URL string `form:"url" json:"url" binding:"required,magnet"`
 	}
 
 	// Set headers for SSE
-	c.Writer.Header().Set("Content-Type", "text/event-stream")
-	c.Writer.Header().Set("Cache-Control", "no-cache")
-	c.Writer.Header().Set("Connection", "keep-alive")
-	c.Writer.Flush()
+	h.startSSEConnection(c)
 
 	if err := c.ShouldBindQuery(&req); err != nil {
-		h.sseWrite(c, "error", map[string]string{"error": "URL is required and must be a valid torrent magnet"})
+		h.sseWrite(c, "error", map[string]string{"error": err.Error()})
 		return
 	}
 
@@ -39,6 +35,8 @@ func (h *RequestHandler) GetTorrentDetailsHandler(c *gin.Context) {
 		h.sseWrite(c, "error", map[string]string{"error": err.Error()})
 		return
 	}
+
+	infoHash = strings.ToLower(infoHash)
 
 	// Check if already cached
 	torrentFile, err := h.dbService.GetTorrentDetails(c, infoHash)
@@ -57,30 +55,35 @@ func (h *RequestHandler) GetTorrentDetailsHandler(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 1*time.Minute)
 
-	_, err = h.aria2Downloader.StartMetadataDownload(ctx, req.URL, uuid.New().String(), func(ctx context.Context, event downloaders.DownloaderEvent) {
-		if event.Type == downloaders.EventError {
-			h.sseWrite(c, "error", map[string]string{"error": event.Error})
-			cancel()
-			return
-		}
-		if event.Type == downloaders.EventComplete {
-			defer os.Remove(event.FilePath) // clean up the download
-			defer cancel()
-
-			filePath := path.Join(event.FilePath, fmt.Sprintf("%s.torrent", infoHash))
-			data, err := decodeTorrentFile(filePath)
-			if err != nil {
-				h.sseWrite(c, "error", map[string]string{"error": err.Error()})
+	_, err = h.aria2Downloader.StartDownload(ctx, req.URL, &downloaders.StartDownloadOptions{
+		MetadataOnly:  true,
+		TaskID:        infoHash,
+		IsTorrentFile: false,
+		Handler: func(ctx context.Context, event downloaders.DownloaderEvent) {
+			if event.Type == downloaders.EventError {
+				h.sseWrite(c, "error", map[string]string{"error": event.Error})
+				cancel()
 				return
 			}
+			if event.Type == downloaders.EventComplete {
+				defer os.Remove(event.FilePath) // clean up the download
+				defer cancel()
 
-			h.sseWrite(c, "metadata", data.Info)
+				filePath := path.Join(event.FilePath, fmt.Sprintf("%s.torrent", infoHash))
+				data, err := decodeTorrentFile(filePath)
+				if err != nil {
+					h.sseWrite(c, "error", map[string]string{"error": err.Error()})
+					return
+				}
 
-			// Save to DB
-			if err := h.dbService.SaveTorrentDetails(c, data, infoHash); err != nil {
-				slog.ErrorContext(c, "Failed to save torrent details", "error", err.Error())
+				h.sseWrite(c, "metadata", data.Info)
+
+				// Save to DB
+				if err := h.dbService.SaveTorrentDetails(c, data, infoHash); err != nil {
+					slog.ErrorContext(c, "Failed to save torrent details", "error", err.Error())
+				}
 			}
-		}
+		},
 	})
 	if err != nil {
 		h.sseWrite(c, "error", map[string]string{"error": err.Error()})
@@ -114,28 +117,10 @@ func decodeTorrentFile(filePath string) (*models.TorrentDetails, error) {
 }
 
 func extractInfoHash(magnetLink string) (string, error) {
-	u, err := url.Parse(magnetLink)
-	if err != nil {
-		return "", fmt.Errorf("invalid magnet link: %w", err)
+	var magnetRegex = regexp.MustCompile(`(?i)xt=urn:btih:([a-z0-9]{32,40})`)
+	matches := magnetRegex.FindStringSubmatch(magnetLink)
+	if len(matches) < 2 {
+		return "", fmt.Errorf("magnet link does not contain a valid infohash")
 	}
-
-	params, err := url.ParseQuery(u.RawQuery)
-	if err != nil {
-		return "", fmt.Errorf("failed to parse query: %w", err)
-	}
-
-	xtValues, ok := params["xt"]
-	if !ok || len(xtValues) == 0 {
-		return "", fmt.Errorf("magnet link does not contain an infohash")
-	}
-
-	// xt usually looks like "urn:btih:<hash>"
-	xt := xtValues[0]
-	const prefix = "urn:btih:"
-	if !strings.HasPrefix(xt, prefix) {
-		return "", fmt.Errorf("unexpected xt format: %s", xt)
-	}
-
-	infoHash := strings.TrimPrefix(xt, prefix)
-	return infoHash, nil
+	return matches[1], nil
 }

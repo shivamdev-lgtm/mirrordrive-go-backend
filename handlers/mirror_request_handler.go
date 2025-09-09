@@ -56,6 +56,7 @@ func (h *RequestHandler) MirrorRequestHandler(c *gin.Context) {
 		ID:               uuid.New().String(),
 		URL:              req.URL,
 		PostDownloadTask: req.PostDownloadTask,
+		SelectedFiles:    req.SelectedFiles,
 	}
 
 	if file != nil {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shivamdev-lgtm/go-mirror/models"
+	"github.com/shivamdev-lgtm/go-mirror/utils"
 	"github.com/siku2/arigo"
 )
 
@@ -101,6 +102,7 @@ func NewAria2cDownloader(client *arigo.Client, rootDir string, progressUpdateInt
 					Name:     file.Path,
 					Size:     file.Length,
 					Selected: file.Selected,
+					Index:    file.Index,
 				})
 			}
 
@@ -260,7 +262,7 @@ func (a *Aria2cDownloader) startProgressNotifications(gid string) {
 	}
 }
 
-func (a *Aria2cDownloader) startDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler, metadataOnly, torrentFileDownload bool) (string, error) {
+func (a *Aria2cDownloader) startDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler, metadataOnly, torrentFileDownload bool, selectedFiles []int) (string, error) {
 	downloadDir := path.Join(a.rootDir, "downloads", taskID)
 	if err := os.MkdirAll(downloadDir, os.ModePerm); err != nil {
 		slog.ErrorContext(ctx, "Error creating download directory", slog.Any("error", err.Error()))
@@ -273,11 +275,16 @@ func (a *Aria2cDownloader) startDownload(ctx context.Context, url, taskID string
 	)
 
 	aria2Options := &arigo.Options{
-		AllowOverwrite:      true,
-		Dir:                 downloadDir,
-		BTMetadataOnly:      metadataOnly,
-		BTLoadSavedMetadata: !metadataOnly,
-		BTSaveMetadata:      metadataOnly,
+		AllowOverwrite:         true,
+		Dir:                    downloadDir,
+		BTMetadataOnly:         metadataOnly,
+		BTLoadSavedMetadata:    !metadataOnly,
+		BTSaveMetadata:         metadataOnly,
+		BTRemoveUnselectedFile: true,
+	}
+
+	if len(selectedFiles) > 0 {
+		aria2Options.SelectFile = utils.IntSliceToString(selectedFiles, ",")
 	}
 
 	if torrentFileDownload {
@@ -320,16 +327,8 @@ func (a *Aria2cDownloader) startDownload(ctx context.Context, url, taskID string
 	return gid.GID, nil
 }
 
-func (a *Aria2cDownloader) StartDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) {
-	return a.startDownload(ctx, url, taskID, handler, false, false)
-}
-
-func (a *Aria2cDownloader) StartMetadataDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error) {
-	return a.startDownload(ctx, url, taskID, handler, true, false)
-}
-
-func (a *Aria2cDownloader) StartTorrentDownload(ctx context.Context, filePath, taskID string, handler DownloaderEventHandler) (string, error) {
-	return a.startDownload(ctx, filePath, taskID, handler, false, true)
+func (a *Aria2cDownloader) StartDownload(ctx context.Context, url string, options *StartDownloadOptions) (string, error) {
+	return a.startDownload(ctx, url, options.TaskID, options.Handler, options.MetadataOnly, options.IsTorrentFile, options.SelectedFiles)
 }
 
 func (a *Aria2cDownloader) PauseDownload(ctx context.Context, downloadID string) error {

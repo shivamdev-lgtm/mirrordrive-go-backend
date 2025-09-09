@@ -233,14 +233,16 @@ func (s *MirrorService) InsertTask(ctx context.Context, task *models.Task) error
 			initiated_by_user_id,
 			is_public,
 			url,
-			post_download_task
+			post_download_task,
+			selected_files
 		)
 		VALUES (
 			$1,
 			$2,
 			$3,
 			$4,
-			$5
+			$5,
+			$6
 		);
 	`
 
@@ -248,8 +250,21 @@ func (s *MirrorService) InsertTask(ctx context.Context, task *models.Task) error
 		task.PostDownloadTask = models.PostDownloadNone
 	}
 
+	var (
+		selectedFiles []byte = []byte("[]")
+		err           error
+	)
+
+	if len(task.SelectedFiles) > 0 {
+		selectedFiles, err = json.Marshal(task.SelectedFiles)
+		if err != nil {
+			slog.ErrorContext(ctx, "Error marshaling selected files", slog.Any("error", err.Error()))
+			return ErrInsertTaskFailed
+		}
+	}
+
 	if _, err := s.db.ExecContext(ctx, query, task.ID,
-		task.UserID, true, task.URL, task.PostDownloadTask,
+		task.UserID, false, task.URL, task.PostDownloadTask, selectedFiles,
 	); err != nil {
 		slog.ErrorContext(ctx, "Error inserting task", slog.Any("error", err.Error()))
 		return ErrInsertTaskFailed

@@ -19,7 +19,8 @@ const (
 type FileInfo struct {
 	Name     string
 	Size     uint
-	Selected bool // for multi-file torrents
+	Selected bool
+	Index    int
 }
 
 // DownloaderEvent represents a generic download-related event
@@ -44,15 +45,20 @@ type DownloadProgress struct {
 // Handler function for any event
 type DownloaderEventHandler func(ctx context.Context, event DownloaderEvent)
 
+type StartDownloadOptions struct {
+	MetadataOnly  bool  // For torrent files, if true, only download metadata
+	SelectedFiles []int // indices of files to download, if empty, download all
+	TaskID        string // Internal task ID to associate with this download
+	Handler       DownloaderEventHandler // Callback to handle events
+	IsTorrentFile bool // if true, the URL is a local path to a torrent file
+}
+
 type Downloader interface {
-	StartDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error)
+	StartDownload(ctx context.Context, url string, options *StartDownloadOptions) (string, error)
 	// This might not be supported by all downloaders
-	StartTorrentDownload(ctx context.Context, filePath, taskID string, handler DownloaderEventHandler) (string, error)
 	PauseDownload(ctx context.Context, downloadID string) error
 	ResumeDownload(ctx context.Context, downloadID string) error
 	CancelDownload(ctx context.Context, downloadID string) error
 	GetStatus(ctx context.Context, downloadID string) (*models.DownloadStatus, error)
-	// maybe ignored for some downloaders if does not make sense
-	StartMetadataDownload(ctx context.Context, url, taskID string, handler DownloaderEventHandler) (string, error)
 	RemoveDownload(ctx context.Context, downloadID string) error
 }
