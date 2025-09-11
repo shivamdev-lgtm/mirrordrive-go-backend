@@ -76,3 +76,13 @@ type TaskResponse struct {
 	ID     string `json:"task_id,omitempty"`
 	Status `json:"status,omitempty"`
 }
+
+type Pagination struct {
+	TotalCount uint `json:"total_count"` // Total number of items
+	TotalPages uint `json:"total_pages"`
+}
+
+type GetAllMirrorsResponse struct {
+	*Pagination
+	Mirrors []*Status `json:"mirrors"`
+}

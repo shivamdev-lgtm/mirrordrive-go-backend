@@ -25,7 +25,7 @@ type Service interface {
 	// Task related methods
 	InsertTask(ctx context.Context, status *models.Task) error
 	GetTaskStatusByID(ctx context.Context, taskID string) (*models.Status, error)
-	GetTasksByUserID(ctx context.Context, userID string, filters *models.GetAllMirrorsQueryParams) ([]*models.Status, error)
+	GetTasksByUserID(ctx context.Context, userID string, filters *models.GetAllMirrorsQueryParams) (*models.GetAllMirrorsResponse, error)
 	UpdateTask(ctx context.Context, status *models.Status) error
 	GetUploadIDByDownloadURL(ctx context.Context, url string) (string, error)
 	MarkStaleTasksAsFailed(ctx context.Context) ([]string, error)
@@ -315,7 +315,7 @@ func (s *MirrorService) GetTaskStatusByID(ctx context.Context, taskID string) (*
 	return &status, nil
 }
 
-func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, filters *models.GetAllMirrorsQueryParams) ([]*models.Status, error) {
+func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, filters *models.GetAllMirrorsQueryParams) (*models.GetAllMirrorsResponse, error) {
 	query := `
 		SELECT task_id,
 			COALESCE(upload_id, '') AS upload_id,
@@ -386,7 +386,8 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, fil
 	}
 	defer rows.Close()
 
-	var tasks []*models.Status
+	tasks := []*models.Status{}
+
 	for rows.Next() {
 		var s models.Status
 		err := rows.Scan(
@@ -401,13 +402,33 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, fil
 		}
 		tasks = append(tasks, &s)
 	}
-
 	if err = rows.Err(); err != nil {
 		slog.ErrorContext(ctx, "Error iterating over task rows", slog.Any("error", err.Error()))
 		return nil, ErrGetTaskFailed
 	}
 
-	return tasks, nil
+	var count uint
+
+	query = `SELECT COUNT(*) as total_count FROM tasks WHERE initiated_by_user_id = $1`
+	args = []interface{}{userID}
+	// Add OR filter for statuses if provided
+	if len(statuses) > 0 {
+		query += ` AND status = ANY($2)`
+		args = append(args, pq.Array(statuses))
+	}
+
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		slog.ErrorContext(ctx, "Error getting total count of tasks", slog.Any("error", err.Error()))
+		return nil, ErrGetTaskFailed
+	}
+
+	return &models.GetAllMirrorsResponse{
+		Pagination: &models.Pagination{
+			TotalCount: count,
+			TotalPages: uint((count + filters.Limit - 1) / filters.Limit),
+		},
+		Mirrors: tasks,
+	}, nil
 }
 
 func (s *MirrorService) UpdateTask(ctx context.Context, status *models.Status) error {

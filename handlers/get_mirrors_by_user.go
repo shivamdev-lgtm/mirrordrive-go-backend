@@ -26,16 +26,11 @@ func (h *RequestHandler) GetMirrorsByUser(c *gin.Context) {
 		return
 	}
 
-	mirrors, err := h.dbService.GetTasksByUserID(c, userID, &query)
+	resp, err := h.dbService.GetTasksByUserID(c, userID, &query)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch mirrors"})
 		return
 	}
 
-	if len(mirrors) == 0 {
-		c.JSON(http.StatusOK, gin.H{"mirrors": []interface{}{}})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"mirrors": mirrors})
+	c.JSON(http.StatusOK, resp)
 }
