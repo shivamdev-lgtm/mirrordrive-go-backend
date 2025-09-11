@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"github.com/gotd/td/telegram"
 	"github.com/joho/godotenv"
 	"github.com/redis/go-redis/v9"
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
@@ -26,6 +27,7 @@ import (
 	"github.com/shivamdev-lgtm/go-mirror/services"
 	"github.com/shivamdev-lgtm/go-mirror/smtpclient"
 	"github.com/shivamdev-lgtm/go-mirror/uploaders"
+	"github.com/shivamdev-lgtm/go-mirror/utils"
 	"github.com/shivamdev-lgtm/go-mirror/worker"
 	"github.com/siku2/arigo"
 	"golang.org/x/oauth2"
@@ -126,6 +128,14 @@ func main() {
 	smtpPassword := os.Getenv("SMTP_PASSWORD")
 	smtpFromEmail := os.Getenv("SMTP_FROM_EMAIL")
 
+	telegramAPIHash := os.Getenv("TELEGRAM_API_HASH")
+	telegramAPIID, err := strconv.Atoi(os.Getenv("TELEGRAM_API_ID"))
+	if err != nil {
+		slog.ErrorContext(ctx, "Error parsing TELEGRAM_API_ID", slog.Any("error", err.Error()))
+		return
+	}
+	telegramBotToken := os.Getenv("TELEGRAM_BOT_TOKEN")
+
 	// Validate SMTP configuration
 	if smtpHost == "" || smtpPort == 0 {
 		slog.ErrorContext(ctx, "SMTP configuration is incomplete. Please set SMTP_HOST, SMTP_PORT, SMTP_USERNAME, and SMTP_PASSWORD environment variables.")
@@ -156,10 +166,21 @@ func main() {
 	defer aria2cClient.Close()
 
 	aria2Downloader := downloaders.NewAria2cDownloader(aria2cClient, rootDownloadDir, uint(3000)) // progress notification every 3 seconds
+
+	telegramClient := telegram.NewClient(telegramAPIID, telegramAPIHash, telegram.Options{
+		SessionStorage: &telegram.FileSessionStorage{Path: "session.json"},
+	})
+
+	telegramDownloader := downloaders.NewTelegramDownloader(telegramClient, rootDownloadDir, telegramBotToken)
+
 	downloaderRegistry := worker.NewDownloaderRegistry()
 	downloaderRegistry.Register(func(task models.Task) bool {
 		return task.FilePath != ""
 	}, &aria2Downloader)
+
+	downloaderRegistry.Register(func(task models.Task) bool {
+		return utils.IsTelegramLink(task.URL)
+	}, telegramDownloader)
 
 	downloaderRegistry.Register(func(task models.Task) bool {
 		return true // default fallback

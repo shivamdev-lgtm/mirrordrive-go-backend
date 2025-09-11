@@ -28,3 +28,4 @@ credentials.json
 token.json
 .env.*
 uploads/
+session.json

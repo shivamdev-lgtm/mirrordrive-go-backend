@@ -23,3 +23,11 @@ type GetAllMirrorsQueryParams struct {
 	OrderBy GetAllMirrorsOrderBy `form:"order_by,default=created_at_utc" binding:"oneof=created_at_utc updated_at_utc status post_download_task name size"`
 	Order   string               `form:"order,default=desc" binding:"oneof=asc desc"`
 }
+
+type GetAllMirrorsResponse struct {
+	Mirrors      []*Status `json:"mirrors"`
+	TotalCount   uint      `json:"total_count"`
+	CurrentPage  uint      `json:"current_page"`
+	TotalPages   uint      `json:"total_pages"`
+	ItemsPerPage uint      `json:"items_per_page"`
+}
