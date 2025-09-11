@@ -156,6 +156,14 @@ func main() {
 	defer aria2cClient.Close()
 
 	aria2Downloader := downloaders.NewAria2cDownloader(aria2cClient, rootDownloadDir, uint(3000)) // progress notification every 3 seconds
+	downloaderRegistry := worker.NewDownloaderRegistry()
+	downloaderRegistry.Register(func(task models.Task) bool {
+		return task.FilePath != ""
+	}, &aria2Downloader)
+
+	downloaderRegistry.Register(func(task models.Task) bool {
+		return true // default fallback
+	}, &aria2Downloader)
 
 	rdb := redis.NewClient(&redis.Options{
 		Addr:     redisURL,
@@ -224,7 +232,7 @@ func main() {
 
 		go func(consumerID string) {
 			defer wg.Done()
-			w := worker.NewTaskWorker(cacheService, dbSerivce, &aria2Downloader, uploader, smtpClient, commonEmailData, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
+			w := worker.NewTaskWorker(cacheService, dbSerivce, downloaderRegistry, uploader, smtpClient, commonEmailData, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
 			w.Start(ctx)
 		}(consumerID)
 	}

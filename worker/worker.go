@@ -22,32 +22,32 @@ type Worker interface {
 }
 
 type TaskWorker struct {
-	cacheService  services.CacheService
-	dbService     services.Service
-	downloader    downloaders.Downloader
-	uploader      uploaders.Uploader
-	smtpclient    smtpclient.ISMTPClient
-	commonAppData models.CommonEmailData
-	pollInterval  time.Duration
-	context       context.Context
-	workerID      string
-	consumerID    string
-	channel       chan struct{}
+	cacheService     services.CacheService
+	dbService        services.Service
+	downloadRegistry Registry
+	uploader         uploaders.Uploader
+	smtpclient       smtpclient.ISMTPClient
+	commonAppData    models.CommonEmailData
+	pollInterval     time.Duration
+	context          context.Context
+	workerID         string
+	consumerID       string
+	channel          chan struct{}
 }
 
-func NewTaskWorker(cacheService services.CacheService, dbService services.Service, downloader downloaders.Downloader, uploader uploaders.Uploader, smtpclient smtpclient.ISMTPClient, commonAppData models.CommonEmailData, pollInterval time.Duration, workerID string, consumerID string, context context.Context, channel chan struct{}) *TaskWorker {
+func NewTaskWorker(cacheService services.CacheService, dbService services.Service, downloadRegistry Registry, uploader uploaders.Uploader, smtpclient smtpclient.ISMTPClient, commonAppData models.CommonEmailData, pollInterval time.Duration, workerID string, consumerID string, context context.Context, channel chan struct{}) *TaskWorker {
 	return &TaskWorker{
-		cacheService:  cacheService,
-		dbService:     dbService,
-		downloader:    downloader,
-		uploader:      uploader,
-		smtpclient:    smtpclient,
-		commonAppData: commonAppData,
-		pollInterval:  pollInterval,
-		context:       context,
-		workerID:      workerID,
-		consumerID:    consumerID,
-		channel:       channel,
+		cacheService:     cacheService,
+		dbService:        dbService,
+		uploader:         uploader,
+		downloadRegistry: downloadRegistry,
+		smtpclient:       smtpclient,
+		commonAppData:    commonAppData,
+		pollInterval:     pollInterval,
+		context:          context,
+		workerID:         workerID,
+		consumerID:       consumerID,
+		channel:          channel,
 	}
 }
 
@@ -87,13 +87,29 @@ func (w *TaskWorker) Start(ctx context.Context) {
 					IsTorrentFile: false,
 				}
 
+				downloader, err := w.downloadRegistry.GetDownloader(task)
+				if err != nil {
+					<-w.channel
+					slog.ErrorContext(ctx, "No suitable downloader found for task", slog.Any("error", err.Error()), slog.String("task_id", task.ID))
+
+					status := &models.Status{
+						TaskID:       task.ID,
+						Status:       models.TaskFailed,
+						ErrorMessage: err.Error(),
+					}
+
+					w.cacheService.SaveStatus(ctx, status)
+					w.dbService.UpdateTask(ctx, status)
+				}
+
 				if task.FilePath != "" {
 					startDownloadOptions.IsTorrentFile = true
 					slog.InfoContext(ctx, "Task has an uploaded file.", slog.String("task_id", task.ID), slog.String("file_path", task.FilePath))
-					_, err = w.downloader.StartDownload(ctx, task.FilePath, startDownloadOptions)
+					_, err = downloader.StartDownload(ctx, task.FilePath, startDownloadOptions)
 				} else {
-					_, err = w.downloader.StartDownload(ctx, task.URL, startDownloadOptions)
+					_, err = downloader.StartDownload(ctx, task.URL, startDownloadOptions)
 				}
+
 				if err != nil {
 					<-w.channel
 					slog.ErrorContext(ctx, "Failed to start download", slog.Any("error", err.Error()))
@@ -169,9 +185,15 @@ func (w *TaskWorker) onDownloadProgress(ctx context.Context, event downloaders.D
 func (w *TaskWorker) onTorrentMetaDownloadComplete(ctx context.Context, event downloaders.DownloaderEvent) {
 	slog.InfoContext(ctx, "Torrent metadata download completed", slog.String("new download_id", event.DownloadID), slog.String("task_id", event.TaskID))
 
+	downloader, err := w.downloadRegistry.GetDownloaderByID(event.TaskID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error getting downloader by task ID", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
+		return
+	}
+
 	// Here, we changed the download_id to the new one which will download the actual files
 	// So, we need to update the status in DB and cache with the new download_id
-	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err != nil {
+	if status, err := downloader.GetStatus(ctx, event.DownloadID); err != nil {
 		slog.ErrorContext(ctx, "Error getting download status", slog.Any("error", err.Error()), slog.String("download_id", event.DownloadID))
 		return
 	} else {
@@ -196,7 +218,13 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 	slog.InfoContext(ctx, "Download completed", slog.String("download_id", event.DownloadID), slog.String("task_id", event.TaskID), slog.String("file_path", event.FilePath))
 	<-w.channel
 
-	status, err := w.downloader.GetStatus(ctx, event.DownloadID)
+	downloader, err := w.downloadRegistry.GetDownloaderByID(event.TaskID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error getting downloader by task ID", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
+		return
+	}
+
+	status, err := downloader.GetStatus(ctx, event.DownloadID)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error getting download status", slog.Any("error", err.Error()), slog.String("download_id", event.DownloadID))
 		return
@@ -338,7 +366,13 @@ func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.Down
 func (w *TaskWorker) onDownloadCancelled(ctx context.Context, event downloaders.DownloaderEvent) {
 	slog.InfoContext(ctx, "Download cancelled", slog.String("download_id", event.DownloadID), slog.String("task_id", event.TaskID))
 
-	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err == nil {
+	downloader, err := w.downloadRegistry.GetDownloaderByID(event.TaskID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error getting downloader by task ID", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
+		return
+	}
+
+	if status, err := downloader.GetStatus(ctx, event.DownloadID); err == nil {
 		var dbStatus = &models.Status{
 			TaskID:                 event.TaskID,
 			DownloadID:             status.DownloadID,
@@ -361,7 +395,14 @@ func (w *TaskWorker) onDownloadCancelled(ctx context.Context, event downloaders.
 
 func (w *TaskWorker) onDownloadStarted(ctx context.Context, event downloaders.DownloaderEvent) {
 	<-time.After(3 * time.Second)
-	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err == nil {
+
+	downloader, err := w.downloadRegistry.GetDownloaderByID(event.TaskID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error getting downloader by task ID", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
+		return
+	}
+
+	if status, err := downloader.GetStatus(ctx, event.DownloadID); err == nil {
 		var dbStatus = &models.Status{
 			TaskID:                 event.TaskID,
 			DownloadID:             status.DownloadID,
@@ -380,7 +421,13 @@ func (w *TaskWorker) onDownloadStarted(ctx context.Context, event downloaders.Do
 }
 
 func (w *TaskWorker) onDownloadError(ctx context.Context, event downloaders.DownloaderEvent) {
-	if status, err := w.downloader.GetStatus(ctx, event.DownloadID); err == nil {
+	downloader, err := w.downloadRegistry.GetDownloaderByID(event.TaskID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error getting downloader by task ID", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
+		return
+	}
+
+	if status, err := downloader.GetStatus(ctx, event.DownloadID); err == nil {
 		var dbStatus = &models.Status{
 			TaskID:                 event.TaskID,
 			DownloadID:             status.DownloadID,
@@ -390,7 +437,7 @@ func (w *TaskWorker) onDownloadError(ctx context.Context, event downloaders.Down
 			SizeInBytes:            status.SizeInBytes,
 			CompletedLengthInBytes: status.CompletedLengthInBytes,
 			SpeedInBytesPerSecond:  status.SpeedInBytesPerSecond,
-			Status:                 models.TaskDownloading,
+			Status:                 models.TaskFailed,
 		}
 
 		w.dbService.UpdateTask(ctx, dbStatus)

@@ -46,11 +46,11 @@ type DownloadProgress struct {
 type DownloaderEventHandler func(ctx context.Context, event DownloaderEvent)
 
 type StartDownloadOptions struct {
-	MetadataOnly  bool  // For torrent files, if true, only download metadata
-	SelectedFiles []int // indices of files to download, if empty, download all
-	TaskID        string // Internal task ID to associate with this download
+	MetadataOnly  bool                   // For torrent files, if true, only download metadata
+	SelectedFiles []int                  // indices of files to download, if empty, download all
+	TaskID        string                 // Internal task ID to associate with this download
 	Handler       DownloaderEventHandler // Callback to handle events
-	IsTorrentFile bool // if true, the URL is a local path to a torrent file
+	IsTorrentFile bool                   // if true, the URL is a local path to a torrent file
 }
 
 type Downloader interface {
