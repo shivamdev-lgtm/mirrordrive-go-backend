@@ -17,6 +17,7 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
+	"github.com/razorpay/razorpay-go"
 	"github.com/redis/go-redis/v9"
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
 	"github.com/shivamdev-lgtm/go-mirror/handlers"
@@ -126,6 +127,9 @@ func main() {
 	smtpPassword := os.Getenv("SMTP_PASSWORD")
 	smtpFromEmail := os.Getenv("SMTP_FROM_EMAIL")
 
+	razorPayKeyID := os.Getenv("RAZORPAY_KEY_ID")
+	razorPayKeySecret := os.Getenv("RAZORPAY_KEY_SECRET")
+
 	// Validate SMTP configuration
 	if smtpHost == "" || smtpPort == 0 {
 		slog.ErrorContext(ctx, "SMTP configuration is incomplete. Please set SMTP_HOST, SMTP_PORT, SMTP_USERNAME, and SMTP_PASSWORD environment variables.")
@@ -190,7 +194,9 @@ func main() {
 		return
 	}
 	defer db.Close()
-	dbSerivce := services.NewMirrorService(db)
+
+	razorpayClient := razorpay.NewClient(razorPayKeyID, razorPayKeySecret)
+	dbSerivce := services.NewMirrorService(db, razorpayClient)
 
 	// Mark any tasks that were in-progress as failed (these were interrupted due to server restart/crash)
 	// TODO: Implement retries if possible after restart

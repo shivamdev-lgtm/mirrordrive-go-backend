@@ -76,11 +76,25 @@ func NewRoutes(requestHandler *handlers.RequestHandler) Routes {
 			HandlerFunc:    requestHandler.Auth0UserCreatedOrUpdatedWebhookHandler,
 		},
 		Route{
-			Name: "Get Torrent Details",
-			Method: http.MethodGet,
-			Pattern: "/torrent/",
+			Name:           "Get Torrent Details",
+			Method:         http.MethodGet,
+			Pattern:        "/torrent",
 			ProtectedRoute: true,
-			HandlerFunc: requestHandler.GetTorrentDetailsHandler,
+			HandlerFunc:    requestHandler.GetTorrentDetailsHandler,
+		},
+		Route{
+			Name:           "Get Plans",
+			Method:         http.MethodGet,
+			Pattern:        "/plans",
+			ProtectedRoute: false,
+			HandlerFunc:    requestHandler.GetPlansHandler,
+		},
+		Route{
+			Name:           "Create PG Order/Subscription",
+			Method:         http.MethodPost,
+			Pattern:        "/subscription",
+			ProtectedRoute: true,
+			HandlerFunc:    requestHandler.StartPaymentHandler,
 		},
 	}
 }

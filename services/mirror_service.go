@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"github.com/razorpay/razorpay-go"
 	"github.com/shivamdev-lgtm/go-mirror/models"
 )
 
@@ -33,14 +34,19 @@ type Service interface {
 	// Torrent related methods
 	SaveTorrentDetails(ctx context.Context, torrent *models.TorrentDetails, infoHash string) error
 	GetTorrentDetails(ctx context.Context, infoHash string) (*models.TorrentDetails, error)
+
+	// Payment related methods
+	InitiatePayment(ctx context.Context, userID, planID string) (*models.PaymentInitiationResponse, error)
+	GetPlans(ctx context.Context) ([]models.Plan, error)
 }
 
 type MirrorService struct {
-	db *sql.DB
+	db       *sql.DB
+	razorpay *razorpay.Client
 }
 
-func NewMirrorService(db *sql.DB) *MirrorService {
-	return &MirrorService{db: db}
+func NewMirrorService(db *sql.DB, razorpayClient *razorpay.Client) *MirrorService {
+	return &MirrorService{db: db, razorpay: razorpayClient}
 }
 
 var (
