@@ -129,6 +129,7 @@ func main() {
 
 	razorPayKeyID := os.Getenv("RAZORPAY_KEY_ID")
 	razorPayKeySecret := os.Getenv("RAZORPAY_KEY_SECRET")
+	razorPayWebhookSecret := os.Getenv("RAZORPAY_WEBHOOK_SECRET")
 
 	// Validate SMTP configuration
 	if smtpHost == "" || smtpPort == 0 {
@@ -259,7 +260,7 @@ func main() {
 
 	api := server.Group("/api")
 
-	requestHandler := handlers.NewRequestHandler(cacheService, &aria2Downloader, uploader, dbSerivce, auth0WebhookToken)
+	requestHandler := handlers.NewRequestHandler(cacheService, &aria2Downloader, uploader, dbSerivce, auth0WebhookToken, razorPayWebhookSecret)
 	r := router.NewRoutes(requestHandler)
 
 	router.AttachRoutes(api, r, middleware.CheckJWT(ctx, issuer, audience))

@@ -35,13 +35,46 @@ type PaymentInitiationResponse struct {
 	PGVendor         PaymentGatewayVendor `json:"pg_vendor"`
 }
 
+type SubscriptionStatus string
+
+const (
+	SubscriptionCreated    SubscriptionStatus = "created"       // Subscription has been created but not yet authorized by the user.
+	SubscriptionAuthorized SubscriptionStatus = "authenticated" // The subscription has been authorized by the user but not yet activated.
+	SubscriptionActivated  SubscriptionStatus = "activated"     // The subscription is active and the user has been charged the first time. Only this state is considered as active subscription.
+	SubscriptionCompleted  SubscriptionStatus = "completed"     // The billing cycle has been completed. Further charges on this subscription is not possible.
+	SubscriptionPending    SubscriptionStatus = "pending"       // The subscription is pending, usually due to payment issues.
+	SubscriptionFailed     SubscriptionStatus = "failed"        // The subscription has failed due to payment issues.
+	SubscriptionCancelled  SubscriptionStatus = "cancelled"     // The subscription has been cancelled by the user or admin.
+	SubscriptionPaused     SubscriptionStatus = "paused"        // The subscription has been paused by the user or admin.
+	SubscriptionHalted     SubscriptionStatus = "halted"        // The subscription has been halted because of non payment.
+)
+
+type SubscriptionEvent struct {
+	SubscriptionID string `json:"subscription_id"`
+	PaymentID      string `json:"payment_id"`
+	StartDate      int64  `json:"start_date"` // When this event happened.
+	EndDate        int64  `json:"end_date"`
+	NextChargeAt   int64  `json:"next_charge_at"`
+}
+
 type PaymentStatus string
 
 const (
-	SubscriptionCreated   PaymentStatus = "created"
-	SubscriptionPending   PaymentStatus = "pending"
-	SubscriptionCompleted PaymentStatus = "completed"
-	SubscriptionFailed    PaymentStatus = "failed"
-	SubscriptionCancelled PaymentStatus = "cancelled"
-	SubscriptionRefunded  PaymentStatus = "refunded"
+	PaymentStatusCreated         PaymentStatus = "created"
+	PaymentStatusCharged         PaymentStatus = "charged"
+	PaymentStatusFailed          PaymentStatus = "failed"
+	PaymentStatusRefundCreated   PaymentStatus = "refund_created"
+	PaymentStatusRefundCompleted PaymentStatus = "refund_completed"
+	PaymentStatusRefundFailed    PaymentStatus = "refund_failed"
 )
+
+type PaymentEvent struct {
+	ID            string        `json:"id"`
+	OrderID       string        `json:"order_id"`
+	InvoiceID     string        `json:"invoice_id"`
+	Amount        int64         `json:"amount"`
+	Currency      Currency      `json:"currency"`
+	International bool          `json:"international"`
+	Method        string        `json:"method"`
+	Status        PaymentStatus `json:"status"`
+}

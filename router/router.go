@@ -96,6 +96,13 @@ func NewRoutes(requestHandler *handlers.RequestHandler) Routes {
 			ProtectedRoute: true,
 			HandlerFunc:    requestHandler.StartPaymentHandler,
 		},
+		Route{
+			Name:           "Razorpay Webhook",
+			Method:         http.MethodPost,
+			Pattern:        "/webhooks/razorpay",
+			ProtectedRoute: false,
+			HandlerFunc:    requestHandler.RazorpayWebhookHandler,
+		},
 	}
 }
 

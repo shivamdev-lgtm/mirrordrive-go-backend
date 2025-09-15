@@ -2,18 +2,21 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/shivamdev-lgtm/go-mirror/models"
 )
 
 var (
 	ErrPlanNotFound                = errors.New("plan not found")
-	ErrPaymentInitializationFailed = errors.New("unsupported payment gateway vendor")
+	ErrPaymentInitializationFailed = errors.New("failed to initialize payment")
 	ErrPaymentGatewayNotConfigured = errors.New("payment gateway not configured")
 	ErrGetPlansFailed              = errors.New("failed to get plans")
+	ErrProcessWebhookFailed        = errors.New("failed to process webhook event")
 )
 
 func (s *MirrorService) InitiatePayment(ctx context.Context, userID, planID string) (*models.PaymentInitiationResponse, error) {
@@ -32,13 +35,13 @@ func (s *MirrorService) InitiatePayment(ctx context.Context, userID, planID stri
 	)
 
 	query = `
-		SELECT 
-			pg_order_id
-		FROM 
-			orders 
-		WHERE 
+		SELECT
+			pg_subscription_id
+		FROM
+			subscriptions
+		WHERE
 			user_id = $1 AND plan_id = $2 AND pg_vendor = $3 AND status = $4
-		ORDER BY 
+		ORDER BY
 			created_at_utc DESC
 		LIMIT 1
 	`
@@ -73,15 +76,122 @@ func (s *MirrorService) InitiatePayment(ctx context.Context, userID, planID stri
 		return nil, ErrPaymentInitializationFailed
 	}
 
-	query = `INSERT INTO orders (user_id, plan_id, pg_vendor, pg_order_id, status) VALUES ($1, $2, $3, $4, $5)`
+	query = `INSERT INTO subscriptions (user_id, plan_id, pg_vendor, pg_subscription_id) VALUES ($1, $2, $3, $4)`
 
-	_, err = s.db.ExecContext(ctx, query, userID, plan.ID, plan.PGVendor, res.PaymentRequestID, models.SubscriptionCreated)
+	_, err = s.db.ExecContext(ctx, query, userID, plan.ID, plan.PGVendor, res.PaymentRequestID)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error recording order in database", slog.Any("error", err.Error()))
 		return nil, ErrPaymentInitializationFailed
 	}
 
 	return res, nil
+}
+
+func (s *MirrorService) ProcessRazorpayEvent(ctx context.Context, eventID string, handler func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ErrProcessWebhookFailed
+	}
+
+	// lock on event_id
+	res, err := tx.ExecContext(ctx, `INSERT INTO webhook_events (pg_event_id) VALUES ($1) ON CONFLICT DO NOTHING`, eventID)
+	if err != nil {
+		tx.Rollback()
+		return ErrProcessWebhookFailed
+	}
+
+	rows, err := res.RowsAffected()
+	if rows == 0 || err != nil {
+		// error occured or duplicate event, ignore and rollback
+		tx.Rollback()
+		return nil
+	}
+
+	if err := handler(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// Creates a transaction if tx is nil
+func (s *MirrorService) UpdateSubscriptionStatus(ctx context.Context, subscriptionID string, status models.SubscriptionStatus, tx *sql.Tx) error {
+	if tx == nil {
+		tx, _ = s.db.BeginTx(ctx, nil)
+		defer tx.Commit()
+	}
+
+	query := `UPDATE subscriptions
+		SET status = CASE
+			WHEN status = 'created' THEN $1::subscription_status
+			WHEN status = 'authenticated' AND $1 IN ('activated', 'cancelled', 'failed') THEN $1::subscription_status
+			WHEN status = 'activated' AND $1 IN ('paused', 'cancelled', 'completed', 'halted') THEN $1::subscription_status
+			WHEN status = 'pending'   AND $1 IN ('activated', 'halted', 'cancelled', 'paused') THEN $1::subscription_status
+			WHEN status = 'halted'    AND $1 IN ('activated', 'cancelled', 'paused') THEN $1::subscription_status
+			WHEN status = 'paused'    AND $1 IN ('activated', 'cancelled', 'halted') THEN $1::subscription_status
+			WHEN status = 'failed'    AND $1 IN ('activated', 'cancelled', 'halted') THEN $1::subscription_status
+			ELSE status
+		END,
+		updated_at_utc = NOW()
+		WHERE pg_subscription_id = $2`
+	_, err := tx.ExecContext(ctx, query, status, subscriptionID)
+
+	return err
+}
+
+func (s *MirrorService) ProcessSubscriptionActivated(ctx context.Context, event models.SubscriptionEvent, tx *sql.Tx) error {
+	if tx == nil {
+		tx, _ = s.db.BeginTx(ctx, nil)
+		defer tx.Commit()
+	}
+
+	startDate := time.Unix(int64(event.StartDate), 0).UTC()
+	endDate := time.Unix(int64(event.EndDate), 0).UTC()
+	nextBillingAt := time.Unix(int64(event.NextChargeAt), 0).UTC()
+
+	query := `UPDATE subscriptions 
+		SET
+			status = $1,
+			start_date_utc = $2,
+			end_date_utc = $3,
+			next_billing_utc = $4,
+			updated_at_utc = NOW()
+		WHERE
+		    pg_subscription_id = $5`
+	_, err := tx.ExecContext(ctx, query, models.SubscriptionActivated, startDate, endDate, nextBillingAt, event.SubscriptionID)
+
+	return err
+}
+
+func (s *MirrorService) ProcessSubscriptionCharged(ctx context.Context, subscriptionID string, payment models.PaymentEvent, tx *sql.Tx) error {
+	if tx == nil {
+		tx, _ = s.db.BeginTx(ctx, nil)
+		defer tx.Commit()
+	}
+
+	query := `INSERT INTO payments
+		(pg_payment_id, subscription_id, amount, currency, status, created_at_utc)
+		VALUES ($1, $2, $3, $4, $5, NOW())
+		ON CONFLICT (pg_payment_id) DO NOTHING`
+	_, err := tx.ExecContext(ctx, query, payment.ID, subscriptionID, payment.Amount, payment.Currency, payment.Status)
+	return err
+}
+
+func (s *MirrorService) GetSubscriptionIDByPaymentGatewaySubscriptionID(ctx context.Context, pgSubscriptionID string, tx *sql.Tx) (string, error) {
+	if tx == nil {
+		tx, _ = s.db.BeginTx(ctx, nil)
+		defer tx.Commit()
+	}
+
+	var subscriptionID string
+	query := `SELECT id FROM subscriptions WHERE pg_subscription_id = $1`
+	err := tx.QueryRowContext(ctx, query, pgSubscriptionID).Scan(&subscriptionID)
+	if err != nil {
+		return "", err
+	}
+
+	return subscriptionID, nil
 }
 
 // returns nil if subscription is not valid or not in 'created' status
@@ -104,7 +214,7 @@ func (s *MirrorService) verifyRazorpaySubscription(subscriptionID string) *model
 func (s *MirrorService) initiateRazorpayPayment(ctx context.Context, userID string, plan *models.Plan) (*models.PaymentInitiationResponse, error) {
 	data := map[string]interface{}{
 		"plan_id":         plan.PGPlanID,
-		"total_count":     1,
+		"total_count":     120, // 10 years
 		"quantity":        1,
 		"customer_notify": false,
 		"notes": map[string]interface{}{

@@ -14,20 +14,22 @@ import (
 )
 
 type RequestHandler struct {
-	cacheService      services.CacheService
-	aria2Downloader   downloaders.Downloader
-	uploader          uploaders.Uploader
-	dbService         services.Service
-	auth0WebhookToken string
+	cacheService          services.CacheService
+	aria2Downloader       downloaders.Downloader
+	uploader              uploaders.Uploader
+	dbService             services.Service
+	auth0WebhookToken     string
+	razorPayWebhookSecret string
 }
 
-func NewRequestHandler(cacheService services.CacheService, aria2Downloader downloaders.Downloader, uploader uploaders.Uploader, dbService services.Service, auth0WebhookToken string) *RequestHandler {
+func NewRequestHandler(cacheService services.CacheService, aria2Downloader downloaders.Downloader, uploader uploaders.Uploader, dbService services.Service, auth0WebhookToken, razorPayWebhookSecret string) *RequestHandler {
 	return &RequestHandler{
-		cacheService:      cacheService,
-		aria2Downloader:   aria2Downloader,
-		uploader:          uploader,
-		dbService:         dbService,
-		auth0WebhookToken: auth0WebhookToken,
+		cacheService:          cacheService,
+		aria2Downloader:       aria2Downloader,
+		uploader:              uploader,
+		dbService:             dbService,
+		auth0WebhookToken:     auth0WebhookToken,
+		razorPayWebhookSecret: razorPayWebhookSecret,
 	}
 }
 

@@ -38,6 +38,11 @@ type Service interface {
 	// Payment related methods
 	InitiatePayment(ctx context.Context, userID, planID string) (*models.PaymentInitiationResponse, error)
 	GetPlans(ctx context.Context) ([]models.Plan, error)
+	ProcessRazorpayEvent(ctx context.Context, pgEventID string, handler func(*sql.Tx) error) error
+	UpdateSubscriptionStatus(ctx context.Context, subscriptionID string, status models.SubscriptionStatus, tx *sql.Tx) error
+	ProcessSubscriptionCharged(ctx context.Context, subscriptionID string, payment models.PaymentEvent, tx *sql.Tx) error
+	ProcessSubscriptionActivated(ctx context.Context, event models.SubscriptionEvent, tx *sql.Tx) error
+	GetSubscriptionIDByPaymentGatewaySubscriptionID(ctx context.Context, pgSubscriptionID string, tx *sql.Tx) (string, error)
 }
 
 type MirrorService struct {
