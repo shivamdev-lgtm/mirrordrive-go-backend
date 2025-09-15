@@ -1,0 +1,1 @@
+ALTER TYPE pg_vendors ADD VALUE IF NOT EXISTS '';

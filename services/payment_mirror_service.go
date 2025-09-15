@@ -249,7 +249,7 @@ func (s *MirrorService) initiateRazorpayPayment(ctx context.Context, userID stri
 
 func (s *MirrorService) GetPlans(ctx context.Context) ([]models.Plan, error) {
 	query := `SELECT
-				id, pg_vendor, pg_plan_id, label,
+				id, COALESCE(pg_vendor, '') as pg_vendor, COALESCE(pg_plan_id, '') as pg_plan_id, label,
 				price, currency, featured,
 				features, is_popular, bandwidth_limit
 			FROM 

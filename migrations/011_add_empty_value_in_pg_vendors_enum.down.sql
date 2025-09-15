@@ -1,0 +1,2 @@
+-- it is not possible to revert enum changes in PostgreSQL
+-- so we are not doing anything in down migration
