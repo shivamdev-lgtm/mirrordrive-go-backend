@@ -13,4 +13,4 @@ ALTER TABLE plans
   DROP COLUMN IF EXISTS featured,
   DROP COLUMN IF EXISTS is_popular;
 
-DROP TYPE IF EXISTS pg_vendor;
+DROP TYPE pg_vendors;
