@@ -1,7 +1,7 @@
 CREATE TYPE pg_vendors AS ENUM ('razorpay', 'dodo');
 
 ALTER TABLE plans
-  ADD COLUMN IF NOT EXISTS bandwidth_limit INT NOT NULL,
+  ADD COLUMN IF NOT EXISTS bandwidth_limit INT NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS price INTEGER,
   ADD COLUMN IF NOT EXISTS currency VARCHAR(5),
   ADD COLUMN IF NOT EXISTS pg_vendor pg_vendors,
