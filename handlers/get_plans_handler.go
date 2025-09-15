@@ -7,6 +7,8 @@ import (
 )
 
 func (h *RequestHandler) GetPlansHandler(c *gin.Context) {
+	slog.InfoContext(c, "GetPlansHandler called", slog.String("country code", c.Request.Header.Get("CF-IPCountry")))
+
 	res, err := h.dbService.GetPlans(c)
 	if err != nil {
 		slog.ErrorContext(c, "Error fetching plans", slog.Any("error", err.Error()))
