@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"github.com/razorpay/razorpay-go"
+	"github.com/shivamdev-lgtm/go-mirror/infrastructure"
 	"github.com/shivamdev-lgtm/go-mirror/models"
 )
 
@@ -38,7 +38,7 @@ type Service interface {
 	// Payment related methods
 	InitiatePayment(ctx context.Context, userID, planID string) (*models.PaymentInitiationResponse, error)
 	GetPlans(ctx context.Context) ([]models.Plan, error)
-	ProcessRazorpayEvent(ctx context.Context, pgEventID string, handler func(*sql.Tx) error) error
+	ProcessWebhookInTransaction(ctx context.Context, pgEventID string, handler func(*sql.Tx) error) error
 	UpdateSubscriptionStatus(ctx context.Context, subscriptionID string, status models.SubscriptionStatus, tx *sql.Tx) error
 	ProcessSubscriptionCharged(ctx context.Context, subscriptionID string, payment models.PaymentEvent, tx *sql.Tx) error
 	ProcessSubscriptionActivated(ctx context.Context, event models.SubscriptionEvent, tx *sql.Tx) error
@@ -46,12 +46,12 @@ type Service interface {
 }
 
 type MirrorService struct {
-	db       *sql.DB
-	razorpay *razorpay.Client
+	db                     *sql.DB
+	paymentGatewayRegistry *infrastructure.PaymentGatewayRegistry
 }
 
-func NewMirrorService(db *sql.DB, razorpayClient *razorpay.Client) *MirrorService {
-	return &MirrorService{db: db, razorpay: razorpayClient}
+func NewMirrorService(db *sql.DB, paymentGatewayRegistry *infrastructure.PaymentGatewayRegistry) *MirrorService {
+	return &MirrorService{db: db, paymentGatewayRegistry: paymentGatewayRegistry}
 }
 
 var (

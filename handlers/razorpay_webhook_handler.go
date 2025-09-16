@@ -59,7 +59,7 @@ func (h *RequestHandler) RazorpayWebhookHandler(c *gin.Context) {
 		return
 	}
 
-	err = h.dbService.ProcessRazorpayEvent(c, eventID, func(tx *sql.Tx) error {
+	err = h.dbService.ProcessWebhookInTransaction(c, eventID, func(tx *sql.Tx) error {
 		switch payload.Event {
 		case models.RazorpayEventSubscriptionAuthenticated:
 			slog.InfoContext(c, "Razorpay subscription authenticated event received")

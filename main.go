@@ -17,10 +17,10 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
-	"github.com/razorpay/razorpay-go"
 	"github.com/redis/go-redis/v9"
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
 	"github.com/shivamdev-lgtm/go-mirror/handlers"
+	"github.com/shivamdev-lgtm/go-mirror/infrastructure"
 	middleware "github.com/shivamdev-lgtm/go-mirror/middlewares"
 	"github.com/shivamdev-lgtm/go-mirror/models"
 	"github.com/shivamdev-lgtm/go-mirror/router"
@@ -196,8 +196,14 @@ func main() {
 	}
 	defer db.Close()
 
-	razorpayClient := razorpay.NewClient(razorPayKeyID, razorPayKeySecret)
-	dbSerivce := services.NewMirrorService(db, razorpayClient)
+	razorpayClient := infrastructure.NewRazorpayPaymentGateway(razorPayKeyID, razorPayKeySecret)
+	paymentGatewayRegistry := infrastructure.NewPaymentGatewayRegistry()
+
+	paymentGatewayRegistry.Register(func(gateway models.PaymentGatewayVendor) bool {
+		return gateway == models.PGVendorRazorpay
+	}, razorpayClient)
+
+	dbSerivce := services.NewMirrorService(db, paymentGatewayRegistry)
 
 	// Mark any tasks that were in-progress as failed (these were interrupted due to server restart/crash)
 	// TODO: Implement retries if possible after restart

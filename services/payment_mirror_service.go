@@ -34,6 +34,12 @@ func (s *MirrorService) InitiatePayment(ctx context.Context, userID, planID stri
 		pgSubscriptionID string
 	)
 
+	gateway, err := s.paymentGatewayRegistry.GetPaymentGateway(plan.PGVendor)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error getting payment gateway", slog.Any("error", err.Error()))
+		return nil, ErrPaymentGatewayNotConfigured
+	}
+
 	query = `
 		SELECT
 			pg_subscription_id
@@ -50,27 +56,12 @@ func (s *MirrorService) InitiatePayment(ctx context.Context, userID, planID stri
 	if err == nil && pgSubscriptionID != "" {
 		// reusing existing subscription
 		slog.DebugContext(ctx, "Found existing subscription. Trying to reuse it.", slog.Any("user_id", userID), slog.Any("plan_id", plan.ID), slog.Any("pg_vendor", plan.PGVendor))
-		switch plan.PGVendor {
-		case models.PGVendorRazorpay:
-			if res := s.verifyRazorpaySubscription(pgSubscriptionID); res != nil {
-				return res, nil
-			}
-		default:
-			slog.ErrorContext(ctx, "Unsupported payment gateway vendor during verification", slog.Any("vendor", plan.PGVendor))
-			return nil, ErrPaymentGatewayNotConfigured
+		if res := gateway.VerifyPGSubscription(ctx, pgSubscriptionID); res != nil {
+			return res, nil
 		}
 	}
 
-	var res *models.PaymentInitiationResponse
-
-	switch plan.PGVendor {
-	case models.PGVendorRazorpay:
-		res, err = s.initiateRazorpayPayment(ctx, userID, &plan)
-	default:
-		slog.ErrorContext(ctx, "Unsupported payment gateway vendor", slog.Any("vendor", plan.PGVendor))
-		res, err = nil, ErrPaymentGatewayNotConfigured
-	}
-
+	res, err := gateway.CreatePGRecord(ctx, userID, &plan)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error initiating payment", slog.Any("error", err.Error()))
 		return nil, ErrPaymentInitializationFailed
@@ -87,7 +78,11 @@ func (s *MirrorService) InitiatePayment(ctx context.Context, userID, planID stri
 	return res, nil
 }
 
-func (s *MirrorService) ProcessRazorpayEvent(ctx context.Context, eventID string, handler func(*sql.Tx) error) error {
+// ProcessWebhookInTransaction creates a transaction and processes the webhook event in it.
+// It ensures that the event is processed only once by locking on the event ID.
+// If the event has already been processed, it rolls back the transaction and returns nil.
+// If any error occurs during processing, it rolls back the transaction and returns the error.
+func (s *MirrorService) ProcessWebhookInTransaction(ctx context.Context, eventID string, handler func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ErrProcessWebhookFailed
@@ -192,59 +187,6 @@ func (s *MirrorService) GetSubscriptionIDByPaymentGatewaySubscriptionID(ctx cont
 	}
 
 	return subscriptionID, nil
-}
-
-// returns nil if subscription is not valid or not in 'created' status
-func (s *MirrorService) verifyRazorpaySubscription(subscriptionID string) *models.PaymentInitiationResponse {
-	razorpaySubscription, err := s.razorpay.Subscription.Fetch(subscriptionID, nil, nil)
-	subscriptionStatus, ok := razorpaySubscription["status"].(string)
-	shortURL, shortURLOk := razorpaySubscription["short_url"].(string)
-
-	if ok && shortURLOk && err == nil && subscriptionStatus == "created" {
-		return &models.PaymentInitiationResponse{
-			PaymentRequestID: subscriptionID,
-			PGVendor:         models.PGVendorRazorpay,
-			PaymentURL:       shortURL,
-		}
-	}
-
-	return nil
-}
-
-func (s *MirrorService) initiateRazorpayPayment(ctx context.Context, userID string, plan *models.Plan) (*models.PaymentInitiationResponse, error) {
-	data := map[string]interface{}{
-		"plan_id":         plan.PGPlanID,
-		"total_count":     120, // 10 years
-		"quantity":        1,
-		"customer_notify": false,
-		"notes": map[string]interface{}{
-			"user_id": userID,
-		},
-	}
-
-	res, err := s.razorpay.Subscription.Create(data, nil)
-	if err != nil {
-		slog.ErrorContext(ctx, "Error creating Razorpay subscription", slog.Any("error", err.Error()))
-		return nil, ErrPaymentInitializationFailed
-	}
-
-	subID, ok := res["id"].(string)
-	if !ok || subID == "" {
-		slog.ErrorContext(ctx, "Invalid response from Razorpay", slog.Any("response", res))
-		return nil, ErrPaymentInitializationFailed
-	}
-
-	paymentLink, ok := res["short_url"].(string)
-	if !ok || paymentLink == "" {
-		slog.ErrorContext(ctx, "Invalid payment link from Razorpay", slog.Any("response", res))
-		// Even if short_url is not available, frontend can use the subscription ID to proceed.
-	}
-
-	return &models.PaymentInitiationResponse{
-		PaymentRequestID: subID,
-		PaymentURL:       paymentLink,
-		PGVendor:         models.PGVendorRazorpay,
-	}, nil
 }
 
 func (s *MirrorService) GetPlans(ctx context.Context) ([]models.Plan, error) {
