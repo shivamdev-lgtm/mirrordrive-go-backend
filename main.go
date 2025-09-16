@@ -212,10 +212,8 @@ func main() {
 		slog.ErrorContext(ctx, "Error marking stale tasks as failed", slog.Any("error", err.Error()))
 		return
 	}
-
-	if len(taskIDs) > 0 {
-		slog.InfoContext(ctx, "Marked stale tasks as failed", slog.Any("task_ids", taskIDs))
-	}
+	cacheService.DeleteStatusKeys(ctx, taskIDs...)
+	slog.InfoContext(ctx, "Marked stale tasks as failed", slog.Any("task_ids", taskIDs))
 
 	client, err := newDriveClient(ctx, "credentials.json")
 	if err != nil {

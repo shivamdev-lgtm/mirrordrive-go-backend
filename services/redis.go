@@ -21,6 +21,7 @@ type CacheService interface {
 	SaveStatus(ctx context.Context, status *models.Status) error
 	GetStatus(ctx context.Context, taskID string) (*models.Status, error)
 	SubscribeToStatusUpdates(ctx context.Context, taskID string) (chan *models.Status, error)
+	DeleteStatusKeys(ctx context.Context, ids ...string) error
 }
 
 type RedisCacheService struct {
@@ -85,6 +86,25 @@ func (r *RedisCacheService) SaveStatus(ctx context.Context, status *models.Statu
 	if err = r.client.Expire(ctx, "status:"+status.TaskID, 24*time.Hour).Err(); err != nil {
 		// no need to return an error as this will be done multiple times, so further attempts will reset the expiry
 		slog.ErrorContext(ctx, "Error setting expiry for status in redis", slog.Any("error", err.Error()))
+	}
+
+	return nil
+}
+
+func (r *RedisCacheService) DeleteStatusKeys(ctx context.Context, ids ...string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	var keys []string
+	for _, id := range ids {
+		keys = append(keys, "status:"+id)
+	}
+
+	err := r.client.Del(ctx, keys...).Err()
+	if err != nil {
+		slog.ErrorContext(ctx, "Error deleting keys from redis", slog.Any("error", err.Error()))
+		return err
 	}
 
 	return nil
