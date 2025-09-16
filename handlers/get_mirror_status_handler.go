@@ -3,7 +3,6 @@ package handlers
 import (
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shivamdev-lgtm/go-mirror/models"
@@ -43,20 +42,53 @@ func (h *RequestHandler) GetMirrorStatusHandler(c *gin.Context) {
 
 	// If task is already completed/failed/cancelled or has an error, send a single SSE event
 	if isTerminalStatus(status) {
-		eventName := "complete"
-		switch status.Status {
-		case models.TaskFailed:
-			eventName = "failed"
-		case models.TaskCancelled:
-			eventName = "cancelled"
-		}
-
-		h.sseWrite(c, eventName, status)
+		h.sendTerminalEvent(c, status)
 		return
 	}
 
-	h.sseWrite(c, "progress", status) // Send first update immediately
-	streamStatusUpdates(c, h, taskID)
+	h.sseWrite(c, "progress", status) // Send initial status instantly
+
+	ch, err := h.cacheService.SubscribeToStatusUpdates(c.Request.Context(), taskID)
+	if err != nil {
+		slog.ErrorContext(c, "Failed to subscribe to status updates",
+			slog.String("task_id", taskID), slog.String("error", err.Error()))
+		return
+	}
+
+	for {
+		select {
+		case <-c.Request.Context().Done():
+			slog.InfoContext(c, "SSE connection closed by client", slog.String("task_id", taskID))
+			return
+
+		case s, ok := <-ch:
+			if !ok {
+				slog.WarnContext(c, "Status subscription channel closed", slog.String("task_id", taskID))
+				return
+			}
+
+			slog.DebugContext(c, "Sending status update via SSE", slog.String("task_id", taskID))
+
+			h.sseWrite(c, "progress", s)
+
+			if isTerminalStatus(s) {
+				h.sendTerminalEvent(c, s)
+				return
+			}
+		}
+	}
+}
+
+// helper for sending terminal events
+func (h *RequestHandler) sendTerminalEvent(c *gin.Context, status *models.Status) {
+	eventName := "complete"
+	switch status.Status {
+	case models.TaskFailed:
+		eventName = "failed"
+	case models.TaskCancelled:
+		eventName = "cancelled"
+	}
+	h.sseWrite(c, eventName, status)
 }
 
 // Consolidated cache + DB lookup
@@ -90,36 +122,4 @@ func isTerminalStatus(status *models.Status) bool {
 		status.Status == models.TaskFailed ||
 		status.Status == models.TaskCancelled ||
 		status.ErrorMessage != ""
-}
-
-// SSE streaming for ongoing tasks
-func streamStatusUpdates(c *gin.Context, h *RequestHandler, taskID string) {
-	ticker := time.NewTicker(3 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ticker.C:
-			status, err := h.cacheService.GetStatus(c, taskID)
-			if err != nil {
-				slog.ErrorContext(c, "Error fetching status during SSE update", slog.String("task_id", taskID), slog.String("error", err.Error()))
-				continue
-			}
-			if status == nil {
-				slog.WarnContext(c, "Status not found during SSE update", slog.String("task_id", taskID))
-				continue
-			}
-
-			h.sseWrite(c, "progress", status)
-
-			if isTerminalStatus(status) {
-				h.sseWrite(c, "complete", status)
-				return
-			}
-
-		case <-c.Request.Context().Done():
-			slog.InfoContext(c, "SSE connection closed by client", slog.String("task_id", taskID))
-			return
-		}
-	}
 }

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -19,6 +20,7 @@ type CacheService interface {
 	AcknowledgeTask(ctx context.Context, workerID string, messageIDs ...string) error
 	SaveStatus(ctx context.Context, status *models.Status) error
 	GetStatus(ctx context.Context, taskID string) (*models.Status, error)
+	SubscribeToStatusUpdates(ctx context.Context, taskID string) (chan *models.Status, error)
 }
 
 type RedisCacheService struct {
@@ -75,12 +77,44 @@ func (r *RedisCacheService) SaveStatus(ctx context.Context, status *models.Statu
 		return ErrSaveStatusCacheFailed
 	}
 
+	if err = r.client.Publish(ctx, fmt.Sprintf("status_updates:%s", status.TaskID), nil).Err(); err != nil {
+		slog.ErrorContext(ctx, "Error publishing status update", slog.Any("error", err.Error()))
+		// no need to return an error as this is not critical
+	}
+
 	if err = r.client.Expire(ctx, "status:"+status.TaskID, 24*time.Hour).Err(); err != nil {
 		// no need to return an error as this will be done multiple times, so further attempts will reset the expiry
 		slog.ErrorContext(ctx, "Error setting expiry for status in redis", slog.Any("error", err.Error()))
 	}
 
 	return nil
+}
+
+func (r *RedisCacheService) SubscribeToStatusUpdates(ctx context.Context, taskID string) (chan *models.Status, error) {
+	pubsub := r.client.Subscribe(ctx, fmt.Sprintf("status_updates:%s", taskID))
+	ch := make(chan *models.Status)
+
+	go func() {
+		defer close(ch)
+		for range pubsub.Channel() {
+			status, err := r.GetStatus(ctx, taskID)
+			if err != nil {
+				slog.ErrorContext(ctx, "Failed to get status from cache", slog.String("task_id", taskID), slog.String("error", err.Error()))
+				continue
+			}
+			if status == nil {
+				slog.WarnContext(ctx, "No status found in cache", slog.String("task_id", taskID))
+				continue
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case ch <- status:
+			}
+		}
+	}()
+
+	return ch, nil
 }
 
 func (r *RedisCacheService) GetStatus(ctx context.Context, taskID string) (*models.Status, error) {
