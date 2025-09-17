@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -43,14 +44,34 @@ func NewAria2cDownloader(client *arigo.Client, rootDir string, progressUpdateInt
 
 			go a.startProgressNotifications(event.GID)
 
-			slog.InfoContext(state.Context, "Download started", slog.String("gid", event.GID), slog.String("task_id", state.TaskID))
-			state.HandlerFunc(state.Context, DownloaderEvent{
-				Type:       EventStart,
-				DownloadID: event.GID,
-				TaskID:     state.TaskID,
-				FilePath:   state.DownloadDir,
-			})
+			status, _ := a.client.TellStatus(event.GID)
+			downloaderEvent := DownloaderEvent{
+				Type:               EventStart,
+				DownloadID:         event.GID,
+				TaskID:             state.TaskID,
+				FilePath:           state.DownloadDir,
+				InfoHash:           status.InfoHash,
+				IsMetadataDownload: status.InfoHash != "" && status.BitTorrent.Info.Name == "",
+			}
 
+			slog.InfoContext(state.Context, "Download started", slog.String("gid", event.GID), slog.String("task_id", state.TaskID))
+			if status.InfoHash != "" && len(status.Files) > 0 {
+				for _, file := range status.Files {
+					relativeFilePath, err := filepath.Rel(path.Join(rootDir, "downloads", state.TaskID, a.getName(status)), file.Path)
+					if err != nil {
+						relativeFilePath = file.Path
+					}
+
+					downloaderEvent.Files = append(downloaderEvent.Files, FileInfo{
+						Name:     relativeFilePath,
+						Size:     file.Length,
+						Selected: file.Selected,
+						Index:    file.Index,
+					})
+				}
+			}
+
+			state.HandlerFunc(state.Context, downloaderEvent)
 			return
 		}
 
@@ -89,6 +110,7 @@ func NewAria2cDownloader(client *arigo.Client, rootDir string, progressUpdateInt
 				TaskID:     parentState.TaskID,
 				FilePath:   parentState.DownloadDir,
 				Files:      []FileInfo{},
+				InfoHash:   status.InfoHash,
 			}
 
 			status, err := a.client.TellStatus(event.GID)
@@ -98,8 +120,12 @@ func NewAria2cDownloader(client *arigo.Client, rootDir string, progressUpdateInt
 			}
 
 			for _, file := range status.Files {
+				relativeFilePath, err := filepath.Rel(path.Join(rootDir, "downloads", downloaderEvent.TaskID, a.getName(status)), file.Path)
+				if err != nil {
+					relativeFilePath = file.Path
+				}
 				downloaderEvent.Files = append(downloaderEvent.Files, FileInfo{
-					Name:     file.Path,
+					Name:     relativeFilePath,
 					Size:     file.Length,
 					Selected: file.Selected,
 					Index:    file.Index,
@@ -250,6 +276,7 @@ func (a *Aria2cDownloader) startProgressNotifications(gid string) {
 				DownloadID: gid,
 				TaskID:     state.TaskID,
 				FilePath:   state.DownloadDir,
+				InfoHash:   status.InfoHash,
 				DownloadProgress: &DownloadProgress{
 					TotalBytes:      uint64(status.TotalLength),
 					DownloadedBytes: uint64(status.CompletedLength),
@@ -372,15 +399,7 @@ func (a *Aria2cDownloader) GetStatus(ctx context.Context, downloadID string) (*m
 		return nil, err
 	}
 
-	var name string
-	if status.BitTorrent.Info.Name != "" {
-		name = status.BitTorrent.Info.Name
-	} else if len(status.Files) > 0 {
-		name = path.Base(status.Files[0].Path)
-	} else {
-		// This should ideally never happen, but just in case
-		name = "unknown"
-	}
+	name := a.getName(status)
 
 	return &models.DownloadStatus{
 		DownloadID:             status.GID,
@@ -391,4 +410,14 @@ func (a *Aria2cDownloader) GetStatus(ctx context.Context, downloadID string) (*m
 		Path:                   status.Dir,
 		Error:                  status.ErrorMessage,
 	}, nil
+}
+func (a *Aria2cDownloader) getName(status arigo.Status) string {
+	if status.BitTorrent.Info.Name != "" {
+		return status.BitTorrent.Info.Name
+	} else if len(status.Files) > 0 {
+		return path.Base(status.Files[0].Path)
+	} else {
+		// This should ideally never happen, but just in case
+		return "unknown"
+	}
 }

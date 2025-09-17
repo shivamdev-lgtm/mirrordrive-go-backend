@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/shivamdev-lgtm/go-mirror/downloaders"
@@ -209,9 +210,35 @@ func (w *TaskWorker) onTorrentMetaDownloadComplete(ctx context.Context, event do
 			Status:                 models.TaskDownloading,
 		}
 
+		w.saveTorrentDetails(ctx, &event, dbStatus)
 		w.dbService.UpdateTask(ctx, dbStatus)
 		w.cacheService.SaveStatus(ctx, dbStatus)
 	}
+}
+
+func (w *TaskWorker) saveTorrentDetails(ctx context.Context, event *downloaders.DownloaderEvent, status *models.Status) error {
+	var torrentFiles []models.TorrentFile
+
+	for _, file := range event.Files {
+		torrentFiles = append(torrentFiles, models.TorrentFile{
+			Length: int64(file.Size),
+			Path:   strings.Split(file.Name, "/"),
+		})
+	}
+
+	err := w.dbService.SaveTorrentDetails(ctx, &models.TorrentDetails{
+		Info: models.TorrentInfo{
+			Name:   status.Name,
+			Length: int64(status.SizeInBytes),
+			Files:  torrentFiles,
+		},
+	}, event.InfoHash)
+	if err != nil {
+		slog.ErrorContext(ctx, "Failed to save torrent details", "error", err.Error())
+		return err
+	}
+
+	return nil
 }
 
 func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.DownloaderEvent) {
@@ -416,6 +443,9 @@ func (w *TaskWorker) onDownloadStarted(ctx context.Context, event downloaders.Do
 		}
 
 		w.dbService.UpdateTask(ctx, dbStatus)
+		if !event.IsMetadataDownload && event.InfoHash != "" {
+			w.saveTorrentDetails(ctx, &event, dbStatus)
+		}
 		w.cacheService.SaveStatus(ctx, dbStatus)
 	}
 }

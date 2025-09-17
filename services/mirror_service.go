@@ -530,7 +530,8 @@ func (s *MirrorService) SaveTorrentDetails(ctx context.Context, torrent *models.
 	query := `
 		INSERT INTO torrent_details (info_hash, name, files)
 		VALUES ($1, $2, $3)
-		ON CONFLICT (info_hash) DO NOTHING;
+		ON CONFLICT (info_hash) 
+		DO UPDATE SET name = EXCLUDED.name, files = EXCLUDED.files;
 	`
 
 	filesJSON, err := json.Marshal(torrent.Info.Files)
@@ -539,7 +540,7 @@ func (s *MirrorService) SaveTorrentDetails(ctx context.Context, torrent *models.
 		return err
 	}
 
-	_, err = s.db.ExecContext(ctx, query, infoHash, torrent.Info.Name, filesJSON)
+	_, err = s.db.ExecContext(ctx, query, strings.ToLower(infoHash), torrent.Info.Name, filesJSON)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error saving torrent details", slog.Any("error", err.Error()))
 		return err
@@ -556,7 +557,7 @@ func (s *MirrorService) GetTorrentDetails(ctx context.Context, infoHash string) 
 	`
 	var name string
 	var filesJSON []byte
-	err := s.db.QueryRowContext(ctx, query, infoHash).Scan(&name, &filesJSON)
+	err := s.db.QueryRowContext(ctx, query, strings.ToLower(infoHash)).Scan(&name, &filesJSON)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil

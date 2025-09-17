@@ -25,13 +25,15 @@ type FileInfo struct {
 
 // DownloaderEvent represents a generic download-related event
 type DownloaderEvent struct {
-	Type              string
-	DownloadID        string
-	TaskID            string
-	FilePath          string
-	Error             string
-	Files             []FileInfo // only present for metadata complete events and complete events
-	*DownloadProgress            // only present for progress events
+	Type               string
+	DownloadID         string
+	TaskID             string
+	FilePath           string
+	Error              string
+	Files              []FileInfo // only present for metadata complete events and complete events
+	InfoHash           string     // only present for BitTorrent downloads
+	IsMetadataDownload bool       // if true, the file is a magnet and not the actual download
+	*DownloadProgress // only present for progress events
 }
 
 type DownloadProgress struct {
