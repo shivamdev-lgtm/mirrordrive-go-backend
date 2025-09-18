@@ -421,8 +421,6 @@ func (w *TaskWorker) onDownloadCancelled(ctx context.Context, event downloaders.
 }
 
 func (w *TaskWorker) onDownloadStarted(ctx context.Context, event downloaders.DownloaderEvent) {
-	<-time.After(3 * time.Second)
-
 	downloader, err := w.downloadRegistry.GetDownloaderByID(event.TaskID)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error getting downloader by task ID", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
