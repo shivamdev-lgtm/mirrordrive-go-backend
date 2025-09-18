@@ -3,13 +3,11 @@ package main
 import (
 	"context"
 	"database/sql"
-	"log"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -177,12 +175,7 @@ func main() {
 	})
 	defer rdb.Close()
 
-	_, err = rdb.XGroupCreateMkStream(ctx, string(models.TaskStream), "mirror_group", "$").Result()
-	if err != nil && !strings.Contains(err.Error(), "BUSYGROUP") {
-		log.Fatalf("could not create group: %v", err)
-	}
-
-	cacheService := services.NewRedisCacheService(rdb)
+	cacheService := services.NewRedisCacheService(ctx, rdb)
 
 	// Context for shutdown
 	shutDownCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

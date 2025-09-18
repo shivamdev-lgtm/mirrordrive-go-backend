@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -37,7 +38,13 @@ var (
 	ErrAcknowledgeTaskCacheFailed = errors.New("failed to acknowledge task")
 )
 
-func NewRedisCacheService(client *redis.Client) *RedisCacheService {
+func NewRedisCacheService(ctx context.Context, client *redis.Client) *RedisCacheService {
+	_, err := client.XGroupCreateMkStream(ctx, string(models.TaskStream), "mirror_group", "$").Result()
+	if err != nil && !strings.Contains(err.Error(), "BUSYGROUP") {
+		slog.ErrorContext(ctx, "could not create group", slog.Any("error", err.Error()))
+		return nil
+	}
+
 	return &RedisCacheService{client: client}
 }
 
