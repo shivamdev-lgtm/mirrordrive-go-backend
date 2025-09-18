@@ -25,6 +25,7 @@ import (
 	"github.com/shivamdev-lgtm/go-mirror/services"
 	"github.com/shivamdev-lgtm/go-mirror/smtpclient"
 	"github.com/shivamdev-lgtm/go-mirror/uploaders"
+	"github.com/shivamdev-lgtm/go-mirror/utils"
 	"github.com/shivamdev-lgtm/go-mirror/worker"
 	"github.com/siku2/arigo"
 	"golang.org/x/oauth2"
@@ -158,12 +159,19 @@ func main() {
 	defer aria2cClient.ForcePauseAll()
 	defer aria2cClient.Close()
 
+	ytdlDownloader := downloaders.NewYTDownloader(10*time.Second, rootDownloadDir)
+
 	aria2Downloader := downloaders.NewAria2cDownloader(aria2cClient, rootDownloadDir, uint(3000)) // progress notification every 3 seconds
 	downloaderRegistry := worker.NewDownloaderRegistry()
 	downloaderRegistry.Register(func(task models.Task) bool {
 		return task.FilePath != ""
 	}, &aria2Downloader)
-
+	downloaderRegistry.Register(func(task models.Task) bool {
+		if utils.IsMagnetLink(task.URL) {
+			return false
+		}
+		return ytdlDownloader.IsSupportedURL(ctx, task.URL)
+	}, ytdlDownloader)
 	downloaderRegistry.Register(func(task models.Task) bool {
 		return true // default fallback
 	}, &aria2Downloader)
