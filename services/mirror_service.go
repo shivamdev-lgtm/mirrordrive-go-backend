@@ -366,6 +366,17 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, fil
 		args = append(args, pq.Array(statuses))
 	}
 
+	// Add search query filter
+	if filters.SearchQuery != "" {
+		argIndex := 5
+		if len(statuses) == 0 {
+			argIndex = 4
+		}
+
+		query += fmt.Sprintf(` AND (name ILIKE $%d)`, argIndex)
+		args = append(args, "%"+filters.SearchQuery+"%")
+	}
+
 	dir := strings.ToUpper(filters.Order) // Already validated by binding but just to be safe
 	if dir != "ASC" && dir != "DESC" {
 		dir = "DESC"
@@ -426,6 +437,17 @@ func (s *MirrorService) GetTasksByUserID(ctx context.Context, userID string, fil
 	if len(statuses) > 0 {
 		query += ` AND status = ANY($2)`
 		args = append(args, pq.Array(statuses))
+	}
+
+	// Add search query filter
+	if filters.SearchQuery != "" {
+		argIndex := 3
+		if len(statuses) == 0 {
+			argIndex = 2
+		}
+
+		query += fmt.Sprintf(` AND (name ILIKE $%d)`, argIndex)
+		args = append(args, "%"+filters.SearchQuery+"%")
 	}
 
 	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {

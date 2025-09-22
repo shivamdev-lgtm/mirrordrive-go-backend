@@ -277,7 +277,7 @@ func main() {
 	}
 
 	go func() {
-		slog.Info("Server listening on http://localhost:" + port)
+		slog.Info("Server listening on PORT:" + port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("HTTP server error", slog.Any("error", err))
 			stop()
