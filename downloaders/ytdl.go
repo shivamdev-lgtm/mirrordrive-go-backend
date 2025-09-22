@@ -43,7 +43,7 @@ func NewYTDownloader(progressInterval time.Duration, rootDir string) *YTDownload
 	}
 }
 
-func (y *YTDownloader) buildYTDownloadCommand(url, downloadDir string, options *StartDownloadOptions) (*ytdlp.Command, error) {
+func (y *YTDownloader) buildYTDownloadCommand(downloadDir string, options *StartDownloadOptions) (*ytdlp.Command, error) {
 	err := os.MkdirAll(downloadDir, os.ModePerm)
 	if err != nil {
 		return nil, err
@@ -52,7 +52,23 @@ func (y *YTDownloader) buildYTDownloadCommand(url, downloadDir string, options *
 	return ytdlp.New().
 		FormatSort("res,ext:mp4:m4a").
 		RecodeVideo("mp4").
+		Format("bestvideo[ext=mp4]+bestaudio[ext=m4a]/mp4").
+		NoCheckCertificates().
 		ProgressFunc(y.progressInterval, func(update ytdlp.ProgressUpdate) {
+			switch update.Status {
+			case ytdlp.ProgressStatusError:
+				slog.ErrorContext(context.Background(), "yt-dlp reported an error", slog.String("error", "ytdlp download error"), slog.String("task_id", options.TaskID))
+				y.finalizeDownload(context.Background(), options.TaskID, options.Handler, errors.New("yt-dlp reported an error during download"))
+				return
+			case ytdlp.ProgressStatusFinished:
+				// already handled in the main download goroutine
+				slog.DebugContext(context.Background(), "yt-dlp reported download finished", slog.String("task_id", options.TaskID))
+				return
+			case ytdlp.ProgressStatusPostProcessing:
+				// ignore post processing updates
+				return
+			}
+
 			y.mu.Lock()
 			state, ok := y.downloaderState[options.TaskID]
 			if !ok {
@@ -82,8 +98,8 @@ func (y *YTDownloader) buildYTDownloadCommand(url, downloadDir string, options *
 				TaskID:     options.TaskID,
 				FilePath:   downloadDir,
 				DownloadProgress: &DownloadProgress{
-					TotalBytes:      uint64(update.TotalBytes),
-					DownloadedBytes: uint64(update.DownloadedBytes),
+					TotalBytes:      max(uint64(update.TotalBytes), state.TotalBytes),
+					DownloadedBytes: max(uint64(update.DownloadedBytes), state.DownloadedBytes),
 					DownloadSpeed:   uint(float64(update.DownloadedBytes) / elapsedTime),
 				},
 			}
@@ -144,7 +160,7 @@ func (y *YTDownloader) finalizeDownload(ctx context.Context, taskID string, hand
 func (y *YTDownloader) StartDownload(ctx context.Context, url string, options *StartDownloadOptions) (string, error) {
 	downloadDir := path.Join(y.rootDir, "downloads", options.TaskID)
 
-	command, err := y.buildYTDownloadCommand(url, downloadDir, options)
+	command, err := y.buildYTDownloadCommand(downloadDir, options)
 	if err != nil {
 		return "", err
 	}
