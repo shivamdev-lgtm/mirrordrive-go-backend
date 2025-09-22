@@ -57,6 +57,7 @@ func (y *YTDownloader) buildYTDownloadCommand(url, downloadDir string, options *
 			state, ok := y.downloaderState[options.TaskID]
 			if !ok {
 				slog.DebugContext(context.Background(), "download state not found, ignoring progress update", slog.String("task_id", options.TaskID))
+				y.mu.Unlock()
 				return
 			}
 
@@ -99,7 +100,7 @@ func (y *YTDownloader) buildYTDownloadCommand(url, downloadDir string, options *
 }
 
 // finalizeDownload safely removes the task state, cancels context, and sends the event.
-func (y *YTDownloader) finalizeDownload(ctx context.Context, taskID string, res *ytdlp.Result, handler DownloaderEventHandler, err error) {
+func (y *YTDownloader) finalizeDownload(ctx context.Context, taskID string, handler DownloaderEventHandler, err error) {
 	y.mu.Lock()
 	state, exists := y.downloaderState[taskID]
 	y.mu.Unlock()
@@ -168,8 +169,8 @@ func (y *YTDownloader) StartDownload(ctx context.Context, url string, options *S
 		}
 		y.mu.Unlock()
 
-		res, err := command.Run(ctx, url)
-		y.finalizeDownload(ctx, options.TaskID, res, options.Handler, err)
+		_, err := command.Run(ctx, url)
+		y.finalizeDownload(ctx, options.TaskID, options.Handler, err)
 	}(*options, downloadDir)
 
 	return options.TaskID, nil
