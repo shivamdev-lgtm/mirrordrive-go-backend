@@ -222,7 +222,7 @@ func main() {
 		return
 	}
 
-	uploader, err := uploaders.NewGoogleDriveUploader(ctx, client, 50*1024*1024, rootDriveFolderID) // 50MB chunk size
+	uploader, err := uploaders.NewGoogleDriveUploader(ctx, client, 16*1024*1024, rootDriveFolderID) // 16MB chunk size
 	if err != nil {
 		slog.ErrorContext(ctx, "Unable to create Drive client", slog.Any("error", err.Error()))
 		return

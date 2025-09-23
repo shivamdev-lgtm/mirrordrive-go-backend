@@ -183,7 +183,7 @@ func (r *RedisCacheService) DequeueTask(ctx context.Context, count int64, groupI
 		Consumer: consumerID,
 		Streams:  []string{string(models.TaskStream), ">"},
 		Count:    count,
-		Block:    5 * time.Second,
+		Block:    0,
 	}).Result()
 
 	if err != nil && err != redis.Nil {
