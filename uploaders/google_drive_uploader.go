@@ -353,7 +353,7 @@ func (g *GoogleDriveUploader) listFilesRecursive(ctx context.Context, folderID s
 	query := fmt.Sprintf("'%s' in parents and trashed=false", folderID)
 	r, err := g.driveSvc.Files.List().
 		Q(query).
-		Fields("files(id, name, mimeType)").
+		Fields("files(id, name, mimeType, size)").
 		SupportsAllDrives(true).
 		IncludeTeamDriveItems(true).
 		Context(ctx).
@@ -369,6 +369,7 @@ func (g *GoogleDriveUploader) listFilesRecursive(ctx context.Context, folderID s
 			ID:       f.Id,
 			Name:     f.Name,
 			MimeType: f.MimeType,
+			Size:     f.Size,
 		}
 		if f.MimeType == GoogleDriveFolderMimeType {
 			// Recurse into subfolder

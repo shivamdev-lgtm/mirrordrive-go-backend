@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -23,6 +24,8 @@ type CacheService interface {
 	GetStatus(ctx context.Context, taskID string) (*models.Status, error)
 	SubscribeToStatusUpdates(ctx context.Context, taskID string) (chan *models.Status, error)
 	DeleteStatusKeys(ctx context.Context, ids ...string) error
+	SaveDriveFiles(ctx context.Context, taskID string, files []models.DriveItem) error
+	GetDriveFiles(ctx context.Context, taskID string) ([]models.DriveItem, error)
 }
 
 type RedisCacheService struct {
@@ -183,7 +186,7 @@ func (r *RedisCacheService) DequeueTask(ctx context.Context, count int64, groupI
 		Consumer: consumerID,
 		Streams:  []string{string(models.TaskStream), ">"},
 		Count:    count,
-		Block:    0,
+		Block:    5 * time.Second,
 	}).Result()
 
 	if err != nil && err != redis.Nil {
@@ -211,4 +214,40 @@ func (r *RedisCacheService) AcknowledgeTask(ctx context.Context, groupID string,
 	}
 
 	return nil
+}
+
+func (r *RedisCacheService) SaveDriveFiles(ctx context.Context, taskID string, files []models.DriveItem) error {
+	data, err := json.Marshal(files)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error marshaling drive files", slog.Any("error", err.Error()))
+		return err
+	}
+
+	err = r.client.Set(ctx, "drive_files:"+taskID, data, 24*time.Hour).Err()
+	if err != nil {
+		slog.ErrorContext(ctx, "Error saving drive files to redis", slog.Any("error", err.Error()))
+		return err
+	}
+
+	return nil
+}
+
+func (r *RedisCacheService) GetDriveFiles(ctx context.Context, taskID string) ([]models.DriveItem, error) {
+	data, err := r.client.Get(ctx, "drive_files:"+taskID).Result()
+	if err != nil {
+		if err == redis.Nil {
+			return nil, nil
+		}
+		slog.ErrorContext(ctx, "Error getting drive files from redis", slog.Any("error", err.Error()))
+		return nil, err
+	}
+
+	var files []models.DriveItem
+	err = json.Unmarshal([]byte(data), &files)
+	if err != nil {
+		slog.ErrorContext(ctx, "Error unmarshaling drive files", slog.Any("error", err.Error()))
+		return nil, err
+	}
+
+	return files, nil
 }
