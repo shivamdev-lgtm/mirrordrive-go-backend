@@ -50,6 +50,15 @@ func NewRoutes(requestHandler *handlers.RequestHandler) Routes {
 		},
 
 		Route{
+			Name:           "Get Mirror Files",
+			Method:         http.MethodGet,
+			Pattern:        "/mirror/:task_id/files",
+			ProtectedRoute: true,
+			IsBlacklisted:  false,
+			HandlerFunc:    requestHandler.GetMirrorFiles,
+		},
+
+		Route{
 			Name:           "Share Upload to User",
 			Method:         http.MethodPost,
 			Pattern:        "/mirror/:task_id/share",

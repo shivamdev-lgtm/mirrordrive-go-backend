@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shivamdev-lgtm/go-mirror/models"
 	"google.golang.org/api/drive/v3"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
@@ -346,4 +347,45 @@ func (g *GoogleDriveUploader) Delete(fileID string) error {
 
 func (g *GoogleDriveUploader) CancelUpload(fileID string) error {
 	return nil
+}
+
+func (g *GoogleDriveUploader) listFilesRecursive(ctx context.Context, folderID string) ([]models.DriveItem, error) {
+	query := fmt.Sprintf("'%s' in parents and trashed=false", folderID)
+	r, err := g.driveSvc.Files.List().
+		Q(query).
+		Fields("files(id, name, mimeType)").
+		SupportsAllDrives(true).
+		IncludeTeamDriveItems(true).
+		Context(ctx).
+		Do()
+	if err != nil {
+		return nil, err
+	}
+
+	files := []models.DriveItem{}
+
+	for _, f := range r.Files {
+		var file = models.DriveItem{
+			ID:       f.Id,
+			Name:     f.Name,
+			MimeType: f.MimeType,
+		}
+		if f.MimeType == GoogleDriveFolderMimeType {
+			// Recurse into subfolder
+			filesInsideFolder, err := g.listFilesRecursive(ctx, f.Id)
+			if err != nil {
+				return nil, err
+			}
+
+			file.Files = filesInsideFolder
+		}
+
+		files = append(files, file)
+	}
+
+	return files, nil
+}
+
+func (g *GoogleDriveUploader) ListFiles(ctx context.Context, folderID string) ([]models.DriveItem, error) {
+	return g.listFilesRecursive(ctx, folderID)
 }
