@@ -11,6 +11,11 @@ import (
 func (h *RequestHandler) GetMirrorStatusHandler(c *gin.Context) {
 	taskID := c.Param("task_id")
 
+	userID, err := h.getAuthenticatedUserID(c)
+	if err != nil {
+		return // Error already handled in getAuthenticatedUserID
+	}
+
 	status, err := h.getStatus(c, taskID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -20,11 +25,6 @@ func (h *RequestHandler) GetMirrorStatusHandler(c *gin.Context) {
 	if status == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Status not found"})
 		return
-	}
-
-	userID, err := h.getAuthenticatedUserID(c)
-	if err != nil {
-		return // Error already handled in getAuthenticatedUserID
 	}
 
 	if status.InitiatedByUserID != userID {
