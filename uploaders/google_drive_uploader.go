@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shivamdev-lgtm/go-mirror/models"
@@ -44,10 +45,11 @@ type GoogleDriveUploader struct {
 	driveSvc     *drive.Service
 	chunkSize    int64
 	rootFolderID string
+	maxWorkers   uint
 }
 
 // NewGoogleDriveUploader creates a new uploader.
-func NewGoogleDriveUploader(ctx context.Context, client *http.Client, chunkSize int64, rootFolder string) (*GoogleDriveUploader, error) {
+func NewGoogleDriveUploader(ctx context.Context, client *http.Client, chunkSize int64, rootFolder string, maxWorkers uint) (*GoogleDriveUploader, error) {
 	svc, err := drive.NewService(ctx, option.WithHTTPClient(client))
 	if err != nil {
 		return nil, err
@@ -55,59 +57,72 @@ func NewGoogleDriveUploader(ctx context.Context, client *http.Client, chunkSize 
 	if chunkSize <= 0 {
 		chunkSize = 50 * 1024 * 1024 // default 50MB
 	}
-	return &GoogleDriveUploader{client: client, driveSvc: svc, chunkSize: chunkSize, rootFolderID: rootFolder}, nil
+	return &GoogleDriveUploader{client: client, driveSvc: svc, chunkSize: chunkSize, rootFolderID: rootFolder, maxWorkers: maxWorkers}, nil
 }
 
 // UploadFolder uploads a folder recursively to Google Drive.
 // UploadToDrive uploads a file or folder recursively to Google Drive.
-func (u *GoogleDriveUploader) uploadFolder(
-	ctx context.Context,
-	localPath, parentID string,
-	onProgress func(uploadedSoFar int64, speed int),
-) (*drive.File, error) {
+// uses worker pool internally to parallelize uploads.
+func (u *GoogleDriveUploader) uploadFolder(ctx context.Context, localPath, parentID string, onProgress func(uploadedSoFar int64, speed int)) (*drive.File, error) {
 	info, err := os.Stat(localPath)
 	if err != nil {
 		return nil, err
 	}
 
-	if info.IsDir() {
-		// Create folder on Drive
-		createdFolder, err := u.createDriveFolder(ctx, info.Name(), parentID)
-		if err != nil {
-			slog.ErrorContext(ctx, "Error creating folder on Drive", slog.Any("error", err.Error()))
-			return nil, err
-		}
-
-		entries, err := os.ReadDir(localPath)
-		if err != nil {
-			return nil, err
-		}
-
-		for _, entry := range entries {
-			childPath := filepath.Join(localPath, entry.Name())
-			if entry.IsDir() {
-				_, err := u.uploadFolder(ctx, childPath, createdFolder.Id, onProgress)
-				if err != nil {
-					return nil, err
-				}
-			} else {
-				_, err := u.uploadFile(ctx, childPath, createdFolder.Id, onProgress)
-				if err != nil {
-					return nil, err
-				}
-			}
-		}
-
-		return createdFolder, nil
-	}
-
-	// Handle single file
-	file, err := u.uploadFile(ctx, localPath, parentID, onProgress)
+	// Create folder in Drive
+	createdFolder, err := u.createDriveFolder(ctx, info.Name(), parentID)
 	if err != nil {
-		slog.ErrorContext(ctx, "Error uploading file to Drive", slog.Any("error", err.Error()))
 		return nil, err
 	}
-	return file, nil
+
+	entries, err := os.ReadDir(localPath)
+	if err != nil {
+		return nil, err
+	}
+
+	// Channels for worker pool
+	tasks := make(chan string, len(entries))
+	results := make(chan error, len(entries))
+
+	var wg sync.WaitGroup
+	worker := func() {
+		defer wg.Done()
+		for path := range tasks {
+			fullPath := filepath.Join(localPath, path)
+			fi, _ := os.Stat(fullPath)
+			if fi.IsDir() {
+				_, err := u.uploadFolder(ctx, fullPath, createdFolder.Id, onProgress)
+				results <- err
+			} else {
+				_, err := u.uploadFile(ctx, fullPath, createdFolder.Id, onProgress)
+				results <- err
+			}
+		}
+	}
+
+	// Start workers
+	for i := uint(0); i < u.maxWorkers; i++ {
+		wg.Add(1)
+		go worker()
+	}
+
+	// Send tasks
+	for _, entry := range entries {
+		tasks <- entry.Name()
+	}
+	close(tasks)
+
+	// Wait for workers
+	wg.Wait()
+	close(results)
+
+	for err := range results {
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return createdFolder, nil
 }
 
 func (u *GoogleDriveUploader) Upload(ctx context.Context, taskID, filePath string, onProgress func(uploadedBytes int64, speed int)) (string, string, error) {
@@ -171,7 +186,33 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, localPath, parentI
 		Name:    filepath.Base(localPath),
 		Parents: []string{parentID},
 	}
-	uri, err := u.startResumableUpload(ctx, info, total, "application/octet-stream")
+
+	if stat.Size() < 5*1024*1024 {
+		var created *drive.File
+		err = retryWithExponentialBackoff(ctx, func() error {
+			// Reset file cursor on retry
+			if _, err := file.Seek(0, io.SeekStart); err != nil {
+				return fmt.Errorf("seek error: %w", err)
+			}
+
+			created, err = u.driveSvc.Files.Create(info).
+				SupportsAllDrives(true).
+				Media(file).
+				Context(ctx).
+				Do()
+			if err == nil {
+				slog.DebugContext(ctx, "Simple upload successful", slog.String("file", localPath), slog.String("id", created.Id))
+			}
+			return err
+		}, 5, 1*time.Second, 30*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("simple upload failed for %s: %w", localPath, err)
+		}
+
+		return created, nil
+	}
+
+	uri, err := u.startResumableUploadSession(ctx, info, total, "application/octet-stream")
 	if err != nil {
 		return nil, err
 	}
@@ -219,8 +260,8 @@ func (u *GoogleDriveUploader) uploadFile(ctx context.Context, localPath, parentI
 	return nil, fmt.Errorf("upload incomplete")
 }
 
-// startResumableUpload initializes a resumable session with retries.
-func (u *GoogleDriveUploader) startResumableUpload(ctx context.Context, meta *drive.File, size int64, contentType string) (string, error) {
+// startResumableUploadSession initializes a resumable session with retries.
+func (u *GoogleDriveUploader) startResumableUploadSession(ctx context.Context, meta *drive.File, size int64, contentType string) (string, error) {
 	var uploadURL string
 
 	err := retryWithExponentialBackoff(ctx, func() error {
