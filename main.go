@@ -296,6 +296,10 @@ func main() {
 		slog.Error("HTTP server forced to shutdown", slog.Any("error", err))
 	}
 
+	if newRelicApp != nil {
+		newRelicApp.Shutdown(5 * time.Second)
+	}
+
 	// Wait for workers
 	wg.Wait()
 	slog.Info("All workers stopped, exiting")
