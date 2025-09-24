@@ -2,31 +2,44 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/klauspost/compress/zip"
+	"github.com/mholt/archives"
 	"github.com/shivamdev-lgtm/go-mirror/models"
 )
 
-type Archiver interface {
-	ArchiveWithProgress(ctx context.Context, source, destination string, progress models.ProgressFunc) error
+type ArchiveManager interface {
+	Archive(ctx context.Context, source, destination string, progress models.ProgressFunc) error
+	Extract(ctx context.Context, archivePath, dest string, cb models.ProgressFunc) error
 }
 
-type ZipArchiver struct {
+var (
+	ErrOpeningArchive       = errors.New("opening archive failed")
+	ErrExtractingFile       = errors.New("extracting file failed")
+	ErrUnsupportedFmt       = errors.New("unsupported archive format")
+	ErrIdentifying          = errors.New("identifying archive format failed")
+	ErrStatFailed           = errors.New("stat on archive file failed")
+	ErrCreatingOutputFolder = errors.New("creating output folder failed")
+)
+
+type FileArchiveManager struct {
 	progressInterval time.Duration
 }
 
-func NewZipArchiver(progressInterval time.Duration) *ZipArchiver {
-	return &ZipArchiver{
+func NewFileArchiveManager(progressInterval time.Duration) *FileArchiveManager {
+	return &FileArchiveManager{
 		progressInterval: progressInterval,
 	}
 }
 
-// ZipWithProgress compresses a file or a folder with support for cancellation and byte-level progress updates.
-func (z *ZipArchiver) ArchiveWithProgress(ctx context.Context, source, destination string, progress models.ProgressFunc) error {
+// Archive compresses a file or a folder into a zip file with support for cancellation and byte-level progress updates.
+func (z *FileArchiveManager) Archive(ctx context.Context, source, destination string, progress models.ProgressFunc) error {
 	var totalSize int64
 
 	// Pass 1: calculate total size
@@ -116,6 +129,130 @@ func (z *ZipArchiver) ArchiveWithProgress(ctx context.Context, source, destinati
 	progress(processed, totalSize)
 
 	return err
+}
+
+func (a *FileArchiveManager) Extract(ctx context.Context, srcFile, destDir string, progress models.ProgressFunc) error {
+	// Open archive file
+	f, err := os.Open(srcFile)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to open archive", "error", err)
+		return ErrOpeningArchive
+	}
+	defer f.Close()
+
+	// Try to identify archive format automatically
+	format, stream, err := archives.Identify(ctx, srcFile, f)
+	if err != nil {
+		if errors.Is(err, archives.NoMatch) {
+			slog.DebugContext(ctx, "No extractable format found for the file provided", "error", err)
+
+			return ErrUnsupportedFmt
+		}
+
+		slog.ErrorContext(ctx, "failed to identify archive format", "error", err)
+
+		return ErrIdentifying
+	}
+
+	extractor, ok := format.(archives.Extractor)
+	if !ok {
+		return ErrUnsupportedFmt
+	}
+
+	// Get total size if available (for progress)
+	stat, err := f.Stat()
+	if err != nil {
+		return ErrStatFailed
+	}
+
+	totalSize := stat.Size()
+
+	var written int64
+	lastReport := time.Now()
+
+	// Extraction loop
+	err = extractor.Extract(ctx, stream, func(ctx context.Context, fi archives.FileInfo) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		targetPath := filepath.Join(destDir, fi.NameInArchive)
+
+		if fi.IsDir() {
+			if err := os.MkdirAll(targetPath, 0755); err != nil {
+				slog.ErrorContext(ctx, "failed to create directory", "error", err, "dir", targetPath)
+				return err
+			}
+
+			// Restore timestamps if available
+			if fi.ModTime() != (time.Time{}) {
+				_ = os.Chtimes(targetPath, time.Now(), fi.ModTime())
+			}
+
+			return nil
+		}
+
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
+			slog.ErrorContext(ctx, "failed to create output folder", "error", err)
+			return err
+		}
+
+		// Open reader for this file
+		rc, err := fi.Open()
+		if err != nil {
+			slog.ErrorContext(ctx, "failed to create file", "error", err)
+			return err
+		}
+		defer rc.Close()
+
+		// Create output file
+		out, err := os.Create(targetPath)
+		if err != nil {
+			slog.ErrorContext(ctx, "failed to create output file", "error", err)
+			return err
+		}
+		defer out.Close()
+
+		// Copy with progress reporting
+		buf := make([]byte, 32*1024)
+		for {
+			n, readErr := rc.Read(buf)
+			if n > 0 {
+				if _, writeErr := out.Write(buf[:n]); writeErr != nil {
+					slog.ErrorContext(ctx, "failed to write to output file", "error", writeErr)
+					return writeErr
+				}
+				written += int64(n)
+				if progress != nil {
+					now := time.Now()
+					if now.Sub(lastReport) >= a.progressInterval {
+						progress(written, totalSize)
+						lastReport = now
+					}
+				}
+			}
+			if readErr == io.EOF {
+				break
+			}
+			if readErr != nil {
+				slog.ErrorContext(ctx, "failed to read from archive", "error", readErr)
+				return readErr
+			}
+		}
+
+		// Restore timestamps for extracted file
+		if fi.ModTime() != (time.Time{}) {
+			_ = os.Chtimes(targetPath, time.Now(), fi.ModTime())
+		}
+		return nil
+	})
+	if err != nil {
+		return ErrExtractingFile
+	}
+
+	return nil
 }
 
 // progressTracker wraps an io.Writer to report progress in bytes

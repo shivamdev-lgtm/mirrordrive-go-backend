@@ -238,13 +238,15 @@ func main() {
 		SupportEmail:    supportEmail,
 	}
 
+	archiveManager := worker.NewFileArchiveManager(3 * time.Second)
+
 	for i := uint64(1); i <= workerCount; i++ {
 		wg.Add(1)
 		consumerID := "consumer-" + strconv.FormatUint(i, 10)
 
 		go func(consumerID string) {
 			defer wg.Done()
-			w := worker.NewTaskWorker(cacheService, dbSerivce, downloaderRegistry, uploader, smtpClient, commonEmailData, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
+			w := worker.NewTaskWorker(cacheService, dbSerivce, downloaderRegistry, uploader, archiveManager, smtpClient, commonEmailData, 5*time.Second, "mirror_group", consumerID, shutDownCtx, channel)
 			w.Start(ctx)
 		}(consumerID)
 	}

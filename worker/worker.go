@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -27,6 +28,7 @@ type TaskWorker struct {
 	dbService        services.Service
 	downloadRegistry Registry
 	uploader         uploaders.Uploader
+	archiveManager   ArchiveManager
 	smtpclient       smtpclient.ISMTPClient
 	commonAppData    models.CommonEmailData
 	pollInterval     time.Duration
@@ -36,12 +38,13 @@ type TaskWorker struct {
 	channel          chan struct{}
 }
 
-func NewTaskWorker(cacheService services.CacheService, dbService services.Service, downloadRegistry Registry, uploader uploaders.Uploader, smtpclient smtpclient.ISMTPClient, commonAppData models.CommonEmailData, pollInterval time.Duration, workerID string, consumerID string, context context.Context, channel chan struct{}) *TaskWorker {
+func NewTaskWorker(cacheService services.CacheService, dbService services.Service, downloadRegistry Registry, uploader uploaders.Uploader, archiveManager ArchiveManager, smtpclient smtpclient.ISMTPClient, commonAppData models.CommonEmailData, pollInterval time.Duration, workerID string, consumerID string, context context.Context, channel chan struct{}) *TaskWorker {
 	return &TaskWorker{
 		cacheService:     cacheService,
 		dbService:        dbService,
 		uploader:         uploader,
 		downloadRegistry: downloadRegistry,
+		archiveManager:   archiveManager,
 		smtpclient:       smtpclient,
 		commonAppData:    commonAppData,
 		pollInterval:     pollInterval,
@@ -265,25 +268,80 @@ func (w *TaskWorker) onDownloadComplete(ctx context.Context, event downloaders.D
 
 	dbStatus.SizeInBytes = status.SizeInBytes
 	dbStatus.CompletedLengthInBytes = status.CompletedLengthInBytes
-
-	eventPath := event.FilePath
+	dbStatus.Name = status.Name
 
 	// Do not block downloader thread
 	go func(ctx context.Context, event downloaders.DownloaderEvent, status models.Status) {
-		if status.PostDownloadTask == models.PostDownloadArchive {
-			filePath, err := w.archiveFilePath(ctx, event, &status)
-			if err != nil {
-				slog.ErrorContext(ctx, "Error archiving file", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
+		var (
+			err      error
+			destPath string
+		)
+
+		eventPath := event.FilePath
+
+		switch status.PostDownloadTask {
+		case models.PostDownloadArchive:
+			destPath, err = w.archiveFilePath(ctx, event, &status)
+			eventPath = destPath // for upload
+
+			removePath := event.FilePath
+			if err == nil {
+				removePath = path.Join(event.FilePath, status.Name)
+			}
+
+			go os.RemoveAll(removePath)
+
+		case models.PostDownloadExtract:
+			filePath := path.Join(event.FilePath, status.Name)
+			s, statErr := os.Stat(filePath)
+			if statErr != nil {
+				slog.ErrorContext(ctx, "Error stating downloaded file for extraction", slog.Any("error", statErr.Error()), slog.String("task_id", event.TaskID))
 				status.Status = models.TaskFailed
-				status.ErrorMessage = err.Error()
+				status.ErrorMessage = statErr.Error()
 				status.SpeedInBytesPerSecond = 0
 				w.dbService.UpdateTask(ctx, &status)
 				w.cacheService.SaveStatus(ctx, &status)
 				return
 			}
 
-			eventPath = filePath
-			slog.InfoContext(ctx, "Files archived", slog.String("archive_path", eventPath), slog.String("task_id", event.TaskID))
+			if s.IsDir() {
+				slog.ErrorContext(ctx, "Downloaded file is a directory, cannot extract", slog.String("task_id", event.TaskID))
+				err = ErrUnsupportedFmt
+			} else {
+				destDir := strings.TrimSuffix(filePath, path.Ext(status.Name))
+				status.CompletedLengthInBytes = uint64(0)
+				status.Status = models.TaskExtracting
+				w.cacheService.SaveStatus(ctx, &status)
+
+				err := w.archiveManager.Extract(ctx, filePath, destDir, func(processed, total int64) {
+					slog.DebugContext(ctx, "Extracting archive", slog.String("task_id", event.TaskID), slog.Int64("bytes_done", processed), slog.Int64("total_bytes", total), slog.Float64("percent_done", float64(processed)/float64(total)*100.0))
+					status.CompletedLengthInBytes = uint64(processed)
+					status.SizeInBytes = uint64(total)
+
+					w.cacheService.SaveStatus(ctx, &status)
+				})
+
+				if err != nil {
+					// We ignore errors for extraction and proceed to upload the original file if extraction fails
+					slog.ErrorContext(ctx, "Error extracting archive", slog.Any("error", err.Error()), slog.String("file_path", filePath), slog.String("task_id", event.TaskID))
+					go os.RemoveAll(destDir)
+				} else {
+					// if extraction is successful, we upload the extracted folder and delete the original archive
+					go os.RemoveAll(filePath)
+				}
+			}
+		}
+
+		// If post download task failed, do not proceed to upload
+		if err != nil && !errors.Is(err, ErrUnsupportedFmt) {
+			slog.ErrorContext(ctx, "Error in post download stage", slog.Any("error", err.Error()), slog.String("task_id", event.TaskID))
+			status.Status = models.TaskFailed
+			status.ErrorMessage = err.Error()
+			status.SpeedInBytesPerSecond = 0
+
+			w.dbService.UpdateTask(ctx, &status)
+			w.cacheService.SaveStatus(ctx, &status)
+			return
 		}
 
 		w.dbService.UpdateTask(ctx, &status)
@@ -330,8 +388,7 @@ func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.Down
 	lastProcessedBytes := int64(0)
 	lastProgressUpdated := time.Now()
 
-	archiver := NewZipArchiver(3 * time.Second)
-	err := archiver.ArchiveWithProgress(ctx, srcPath, destPath, func(processedBytes, total int64) {
+	err := w.archiveManager.Archive(ctx, srcPath, destPath, func(processedBytes, total int64) {
 		slog.DebugContext(ctx, "Archiving progress", slog.String("task_id", event.TaskID), slog.Int64("bytes_done", processedBytes), slog.Int64("total_bytes", total), slog.Float64("percent_done", float64(processedBytes)/float64(total)*100.0))
 		status.CompletedLengthInBytes = uint64(processedBytes)
 		status.SizeInBytes = uint64(total)
@@ -380,12 +437,10 @@ func (w *TaskWorker) archiveFilePath(ctx context.Context, event downloaders.Down
 			ErrorMessage:    err.Error(),
 			DashboardURL:    dashboardURL,
 		})
-		_ = os.RemoveAll(event.FilePath)
 		return "", err
 	}
 
 	slog.InfoContext(ctx, "Archiving completed", slog.String("archive_path", destPath), slog.String("task_id", event.TaskID))
-	go os.RemoveAll(srcPath) // remove the original files in background, not blocking the main flow
 
 	return destPath, nil
 }
