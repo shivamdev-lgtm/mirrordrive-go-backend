@@ -95,7 +95,7 @@ func main() {
 
 		writer := logWriter.New(os.Stdout, newRelicApp)
 		logger := slog.New(
-			slog.NewTextHandler(&writer, &slog.HandlerOptions{
+			slog.NewJSONHandler(&writer, &slog.HandlerOptions{
 				Level: slog.LevelDebug,
 			}),
 		)
