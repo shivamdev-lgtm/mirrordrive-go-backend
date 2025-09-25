@@ -1,7 +1,7 @@
 package models
 
 import (
-	"fmt"
+	"log/slog"
 	"net/url"
 
 	"github.com/gin-gonic/gin/binding"
@@ -31,12 +31,14 @@ func LinkValidator(fl validator.FieldLevel) bool {
 	u, err := url.ParseRequestURI(val)
 	if err == nil && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "ftp") {
 		hostName := u.Hostname()
-
-		fmt.Println(hostName, currentEnvironment)
+		isLocalURL := hostName == "localhost" || hostName == "127.0.0.1"
 
 		if currentEnvironment == ProductionEnvironment {
-			// In production, ensure the hostname is not localhost
-			return hostName != "" && hostName != "localhost" && hostName != "127.0.0.1"
+			return !isLocalURL
+		}
+
+		if isLocalURL {
+			slog.Warn("Allowing localhost URL in non-production environment.", "url", val)
 		}
 
 		return true
