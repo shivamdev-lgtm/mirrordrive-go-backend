@@ -1,12 +1,22 @@
 package models
 
 import (
+	"fmt"
 	"net/url"
 
 	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
 	"github.com/shivamdev-lgtm/go-mirror/utils"
 )
+
+type Environment string
+
+const (
+	DevelopmentEnvironment Environment = "dev"
+	ProductionEnvironment  Environment = "prod"
+)
+
+var currentEnvironment Environment
 
 // custom validator for URL or magnet
 func LinkValidator(fl validator.FieldLevel) bool {
@@ -20,6 +30,15 @@ func LinkValidator(fl validator.FieldLevel) bool {
 	// Try parsing as a normal URL
 	u, err := url.ParseRequestURI(val)
 	if err == nil && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "ftp") {
+		hostName := u.Hostname()
+
+		fmt.Println(hostName, currentEnvironment)
+
+		if currentEnvironment == ProductionEnvironment {
+			// In production, ensure the hostname is not localhost
+			return hostName != "" && hostName != "localhost" && hostName != "127.0.0.1"
+		}
+
 		return true
 	}
 
@@ -33,7 +52,9 @@ func MagnetValidator(fl validator.FieldLevel) bool {
 	return utils.IsMagnetLink(val)
 }
 
-func InitValidations() {
+func InitValidations(env Environment) {
+	currentEnvironment = env
+
 	// Register custom validation
 	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
 		v.RegisterValidation("link", LinkValidator)

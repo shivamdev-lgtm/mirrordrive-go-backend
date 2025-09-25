@@ -64,9 +64,9 @@ func main() {
 	// ytdlp.MustInstall(ctx, nil)
 
 	var newRelicApp *newrelic.Application
-	env := os.Getenv("ENV")
+	env := models.Environment(os.Getenv("ENV"))
 	switch env {
-	case "", "dev":
+	case "", models.DevelopmentEnvironment:
 		logger := slog.New(
 			slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 				Level: slog.LevelDebug,
@@ -78,7 +78,7 @@ func main() {
 		if err := godotenv.Load(".env.local"); err != nil {
 			slog.Warn("Error loading .env file")
 		}
-	case "prod":
+	case models.ProductionEnvironment:
 		newRelicAppName := os.Getenv("NEW_RELIC_APP_NAME")
 		newRelicLicenseKey := os.Getenv("NEW_RELIC_LICENSE_KEY")
 
@@ -142,7 +142,7 @@ func main() {
 		return
 	}
 
-	models.InitValidations()
+	models.InitValidations(env)
 
 	workerCount, err := strconv.ParseUint(os.Getenv("WORKER_COUNT"), 10, 32)
 	if err != nil {
